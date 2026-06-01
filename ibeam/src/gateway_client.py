@@ -183,8 +183,7 @@ class GatewayClient():
             pass
         self._scheduler.remove_all_jobs()
         self._scheduler.shutdown(wait=False)
-        if self._health_server:
-            self._health_server.shutdown()
+        self.shutdown()
 
     def _maintenance(self):
         if not self._active:
