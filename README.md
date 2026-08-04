@@ -110,6 +110,8 @@ services:
 | `auth.errorScreenshots` | `IBEAM_ERROR_SCREENSHOTS` | `false` | 出错时截图 |
 | `auth.maxFailedAuth` | `IBEAM_MAX_FAILED_AUTH` | `5` | 最大失败次数 |
 | `service.maintenanceInterval` | `IBEAM_MAINTENANCE_INTERVAL` | `60` | 维护间隔（秒） |
+| `service.gatewayTimeoutRestartThreshold` | `IBEAM_GATEWAY_TIMEOUT_RESTART_THRESHOLD` | `3` | 连续超时达到阈值后重启本地 Gateway；0 表示禁用 |
+| `service.gatewayRestartCooldown` | `IBEAM_GATEWAY_RESTART_COOLDOWN` | `300` | 自动重启 Gateway 的最短间隔（秒） |
 | `service.healthServerPort` | `IBEAM_HEALTH_SERVER_PORT` | `5001` | 健康检查端口 |
 | `logging.level` | `IBEAM_LOG_LEVEL` | `INFO` | 日志级别 |
 

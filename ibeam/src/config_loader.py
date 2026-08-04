@@ -81,6 +81,8 @@ _BASE_YAML_TO_ENV = {
     'service.maintenanceInterval': 'IBEAM_MAINTENANCE_INTERVAL',
     'service.requestRetries': 'IBEAM_REQUEST_RETRIES',
     'service.requestTimeout': 'IBEAM_REQUEST_TIMEOUT',
+    'service.gatewayTimeoutRestartThreshold': 'IBEAM_GATEWAY_TIMEOUT_RESTART_THRESHOLD',
+    'service.gatewayRestartCooldown': 'IBEAM_GATEWAY_RESTART_COOLDOWN',
     'service.restartFailedSessions': 'IBEAM_RESTART_FAILED_SESSIONS',
     'service.restartWait': 'IBEAM_RESTART_WAIT',
     'service.reauthenticateWait': 'IBEAM_REAUTHENTICATE_WAIT',

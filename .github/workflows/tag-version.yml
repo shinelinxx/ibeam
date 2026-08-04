@@ -5,24 +5,43 @@ on:
     branches:
       - master
 
+permissions:
+  actions: write
+  contents: write
+
+concurrency:
+  group: create-version-tag
+  cancel-in-progress: false
+
 jobs:
   create-tag:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout code
-        uses: actions/checkout@v4
+        uses: actions/checkout@v6
         with:
           fetch-depth: 0
-          ssh-key: ${{ secrets.SSH_DEPLOY_KEY }}
 
-      - name: Conventional Changelog Action
+      - name: Create version tag
         id: changelog
-        uses: TriPSs/conventional-changelog-action@v5
+        uses: TriPSs/conventional-changelog-action@v6
         with:
-          github-token: ""
-          preset: "angular"
-          tag-prefix: "v"
-          skip-version-file: "true"
-          skip-commit: "true"
-          skip-tag: "false"
-          release-count: 1
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          preset: angular
+          tag-prefix: v
+          output-file: 'false'
+          skip-version-file: 'true'
+          skip-commit: 'true'
+          skip-tag: 'false'
+          skip-on-empty: 'false'
+          skip-git-pull: 'true'
+          release-count: '1'
+
+      # A tag pushed with GITHUB_TOKEN does not start another push workflow.
+      # workflow_dispatch is explicitly allowed, so trigger the version build here.
+      - name: Build the versioned image
+        if: steps.changelog.outputs.skipped == 'false'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERSION_TAG: ${{ steps.changelog.outputs.tag }}
+        run: gh workflow run tag-build.yml --ref "$VERSION_TAG"

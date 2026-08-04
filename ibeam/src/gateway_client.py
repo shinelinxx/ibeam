@@ -1,9 +1,11 @@
 import logging
 import sys
+import threading
 import time
 
+from datetime import datetime, timezone
 from pathlib import Path
-from apscheduler.executors.pool import ThreadPoolExecutor, ProcessPoolExecutor
+from apscheduler.executors.pool import ThreadPoolExecutor
 from apscheduler.schedulers.background import BackgroundScheduler
 from apscheduler.triggers.interval import IntervalTrigger
 
@@ -26,6 +28,8 @@ class GatewayClient():
                  spawn_new_processes: bool,
                  maintenance_interval: int,
                  request_retries: int,
+                 gateway_timeout_restart_threshold: int = 3,
+                 gateway_restart_cooldown: int = 300,
                  active:bool=True,
                  ):
 
@@ -39,12 +43,24 @@ class GatewayClient():
         self.spawn_new_processes = spawn_new_processes
         self.maintenance_interval = maintenance_interval
         self.request_retries = request_retries
+        self.gateway_timeout_restart_threshold = max(gateway_timeout_restart_threshold, 0)
+        self.gateway_restart_cooldown = max(gateway_restart_cooldown, 0)
 
         self._concurrent_maintenance_attempts = 1
         self._authenticating = False
+        self._authentication_lock = threading.Lock()
+        self._status_lock = threading.Lock()
+        self._active = active
+        self._last_status = Status()
+        self._last_status_checked_at = None
+        self._cached_ready = False
+        self._consecutive_failures = 0
+        self._last_failure_reason = 'not_checked'
+        self._gateway_timeout_streak = 0
+        self._last_gateway_restart_at = 0.0
         self._health_server = new_health_server(
             self.health_server_port,
-            self.http_handler.get_status,
+            self.is_ready,
             self.get_shutdown_status,
             self.on_activate,
             self.on_deactivate,
@@ -52,38 +68,88 @@ class GatewayClient():
             self.get_status_json,
         )
 
-        self._active = active
-
     def get_shutdown_status(self) -> bool:
         return self._should_shutdown
 
+    def _status_is_ready(self, status: Status) -> bool:
+        return bool(status and status.authenticated and status.connected and not status.competing)
+
+    def _status_reason(self, status: Status) -> str:
+        if status is None:
+            return 'unknown'
+        if status.error_type:
+            return status.error_type
+        if not status.running:
+            return 'gateway_not_running'
+        if not status.session:
+            return 'no_session'
+        if status.competing:
+            return 'competing_session'
+        if not status.connected:
+            return 'not_connected'
+        if not status.authenticated:
+            return 'not_authenticated'
+        return 'healthy'
+
+    def _record_status(self, status: Status):
+        ready = self._status_is_ready(status)
+        with self._status_lock:
+            self._last_status = status or Status()
+            self._last_status_checked_at = time.time()
+            self._cached_ready = ready
+            if ready:
+                self._consecutive_failures = 0
+                self._last_failure_reason = None
+            else:
+                self._consecutive_failures += 1
+                self._last_failure_reason = self._status_reason(status)
+
+    def _record_failure(self, reason: str):
+        with self._status_lock:
+            self._last_status_checked_at = time.time()
+            self._cached_ready = False
+            self._consecutive_failures += 1
+            self._last_failure_reason = reason
+
+    def is_ready(self) -> bool:
+        with self._status_lock:
+            checked_at = self._last_status_checked_at
+            cached_ready = self._cached_ready
+        if checked_at is None:
+            return False
+        max_age = max(self.maintenance_interval * 2, 30)
+        fresh = time.time() - checked_at <= max_age
+        return bool(self._active and not self._should_shutdown and cached_ready and fresh)
+
     def get_status_json(self) -> dict:
-        """Return current ibeam status as a JSON-serializable dict."""
-        try:
-            status = self.http_handler.get_status()
+        """Return the cached IBeam status without blocking on the Gateway."""
+        now = time.time()
+        with self._status_lock:
+            status = self._last_status
+            checked_at = self._last_status_checked_at
+            age_seconds = None if checked_at is None else round(now - checked_at, 3)
+            max_age = max(self.maintenance_interval * 2, 30)
+            stale = checked_at is None or age_seconds > max_age
+            ready = bool(
+                self._active and not self._should_shutdown
+                and self._cached_ready and not stale
+            )
             return {
                 'active': self._active,
                 'authenticating': self._authenticating,
                 'shutdown': self._should_shutdown,
-                'authenticated': status.authenticated if status else False,
-                'connected': status.connected if status else False,
-                'competing': status.competing if status else False,
-                'session': status.session if status else False,
-                'serverName': status.server_name if status else None,
-                'sessionId': status.session_id if status else None,
-            }
-        except Exception as e:
-            _LOGGER.debug(f'get_status_json error: {e}')
-            return {
-                'active': self._active,
-                'authenticating': self._authenticating,
-                'shutdown': self._should_shutdown,
-                'authenticated': False,
-                'connected': False,
-                'competing': False,
-                'session': False,
-                'serverName': None,
-                'sessionId': None,
+                'ready': ready,
+                'stale': stale,
+                'checkedAt': None if checked_at is None else datetime.fromtimestamp(checked_at, timezone.utc).isoformat(),
+                'ageSeconds': age_seconds,
+                'consecutiveFailures': self._consecutive_failures,
+                'reason': self._last_failure_reason,
+                'authenticated': status.authenticated,
+                'connected': status.connected,
+                'competing': status.competing,
+                'session': status.session,
+                'serverName': status.server_name,
+                'sessionId': status.session_id,
             }
 
     def start_and_authenticate(self, request_retries=1) -> (bool, bool, Status):
@@ -93,6 +159,7 @@ class GatewayClient():
 
         success, shutdown, status = self.strategy_handler.try_authenticating(request_retries=request_retries)
         self._should_shutdown = shutdown
+        self._record_status(status)
         return success, shutdown, status
 
     def on_authenticate(self) -> dict:
@@ -105,7 +172,7 @@ class GatewayClient():
         """
         _LOGGER.info('Manual authentication triggered')
 
-        if self._authenticating:
+        if not self._authentication_lock.acquire(blocking=False):
             _LOGGER.info('Authentication already in progress, skipping')
             return {'success': False, 'message': 'Authentication already in progress'}
 
@@ -134,7 +201,8 @@ class GatewayClient():
                 return {'success': False, 'message': 'Authentication failed: invalid credentials or max attempts reached'}
             elif success:
                 _LOGGER.info(f'Manual authentication successful, session id: {status.session_id}')
-                self.http_handler.validate()
+                if not self.http_handler.validate():
+                    self._record_failure('validation_failed')
                 return {'success': True, 'message': 'Authenticated successfully'}
             else:
                 return {'success': False, 'message': 'Authentication failed'}
@@ -143,6 +211,7 @@ class GatewayClient():
             return {'success': False, 'message': str(e)}
         finally:
             self._authenticating = False
+            self._authentication_lock.release()
 
     def on_activate(self) -> bool:
         if self._active:
@@ -158,16 +227,19 @@ class GatewayClient():
 
         _LOGGER.info('Deactivating')
         self._active = False
+        self._record_failure('inactive')
         self.http_handler.logout()
         self.process_handler.kill_gateway()
         return True
 
     def build_scheduler(self):
         if self.spawn_new_processes:
-            executors = {'default': ProcessPoolExecutor(self._concurrent_maintenance_attempts)}
-        else:
-            executors = {'default': ThreadPoolExecutor(self._concurrent_maintenance_attempts)}
-        job_defaults = {'coalesce': False, 'max_instances': self._concurrent_maintenance_attempts}
+            _LOGGER.warning(
+                'IBEAM_SPAWN_NEW_PROCESSES is incompatible with shared health state; '
+                'using threads for maintenance instead.'
+            )
+        executors = {'default': ThreadPoolExecutor(self._concurrent_maintenance_attempts)}
+        job_defaults = {'coalesce': True, 'max_instances': self._concurrent_maintenance_attempts}
         self._scheduler = BackgroundScheduler(executors=executors, job_defaults=job_defaults, timezone='UTC')
         self._scheduler.add_job(self._maintenance, trigger=IntervalTrigger(seconds=self.maintenance_interval))
 
@@ -190,7 +262,7 @@ class GatewayClient():
             _LOGGER.info('Maintenance skipped, GatewayClient is not active.')
             return
 
-        if self._authenticating:
+        if not self._authentication_lock.acquire(blocking=False):
             _LOGGER.info('Maintenance skipped, authentication in progress.')
             return
 
@@ -199,8 +271,16 @@ class GatewayClient():
         self._authenticating = True
         try:
             success, shutdown, status = self.start_and_authenticate(request_retries=self.request_retries)
+        except Exception:
+            self._record_failure('maintenance_error')
+            _LOGGER.exception('Unexpected maintenance error')
+            return
         finally:
             self._authenticating = False
+            self._authentication_lock.release()
+
+        if self._maybe_restart_unresponsive_gateway(status):
+            return
 
         if shutdown:
             _LOGGER.warning('Shutting IBeam down due to critical error.')
@@ -212,7 +292,41 @@ class GatewayClient():
             _LOGGER.info(f'Gateway running and authenticated, session id: {status.session_id}, server name: {status.server_name}')
             validate_success = self.http_handler.validate()
             if not validate_success:
+                self._record_failure('validation_failed')
                 _LOGGER.warning(f'Validation result is False when IBeam attempted to extend the SSO token. This could indicate token authentication issues.')
+
+    def _maybe_restart_unresponsive_gateway(self, status: Status) -> bool:
+        """Restart only after repeated local Gateway timeouts, never for HTTP 401/503."""
+        if status.error_type != 'gateway_timeout':
+            self._gateway_timeout_streak = 0
+            return False
+
+        self._gateway_timeout_streak += 1
+        threshold = self.gateway_timeout_restart_threshold
+        if threshold == 0 or self._gateway_timeout_streak < threshold:
+            return False
+
+        now = time.time()
+        since_restart = now - self._last_gateway_restart_at
+        if self._last_gateway_restart_at and since_restart < self.gateway_restart_cooldown:
+            _LOGGER.warning(
+                f'Gateway timeout restart suppressed by cooldown; '
+                f'{round(self.gateway_restart_cooldown - since_restart)}s remaining')
+            return False
+
+        _LOGGER.error(
+            f'Gateway timed out for {self._gateway_timeout_streak} consecutive maintenance cycles; '
+            f'restarting the local Gateway process')
+        if not self.process_handler.kill_gateway():
+            self._record_failure('gateway_restart_failed')
+            _LOGGER.error('Failed to stop the unresponsive Gateway process')
+            return False
+
+        self._last_gateway_restart_at = now
+        self._gateway_timeout_streak = 0
+        self._record_failure('gateway_restarting')
+        self.process_handler.start_gateway()
+        return True
 
     def shutdown(self):
         if hasattr(self, '_health_server') and self._health_server:
@@ -224,10 +338,14 @@ class GatewayClient():
         # APS schedulers and health_server can't be pickled
         state.pop('_scheduler', None)
         state.pop('_health_server', None)
+        state.pop('_authentication_lock', None)
+        state.pop('_status_lock', None)
         return state
 
     def __setstate__(self, state):
         self.__dict__.update(state)
+        self._authentication_lock = threading.Lock()
+        self._status_lock = threading.Lock()
         self.build_scheduler()
 
     @property

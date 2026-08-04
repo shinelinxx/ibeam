@@ -57,6 +57,12 @@ REQUEST_RETRIES = int(os.environ.get('IBEAM_REQUEST_RETRIES', 2))
 REQUEST_TIMEOUT = int(os.environ.get('IBEAM_REQUEST_TIMEOUT', 15))
 """How many seconds to wait for a request to complete."""
 
+GATEWAY_TIMEOUT_RESTART_THRESHOLD = int(os.environ.get('IBEAM_GATEWAY_TIMEOUT_RESTART_THRESHOLD', 3))
+"""Consecutive maintenance cycles timing out before restarting the local Gateway. Set to 0 to disable."""
+
+GATEWAY_RESTART_COOLDOWN = int(os.environ.get('IBEAM_GATEWAY_RESTART_COOLDOWN', 300))
+"""Minimum seconds between automatic local Gateway restarts."""
+
 RESTART_FAILED_SESSIONS = to_bool(os.environ.get('IBEAM_RESTART_FAILED_SESSIONS', True))
 """Whether Gateway should be restarted on failed sessions."""
 

@@ -1,13 +1,13 @@
 import json
 import threading
-from http.server import HTTPServer, BaseHTTPRequestHandler
+from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 from pathlib import Path
 import logging
 
 _LOGGER = logging.getLogger('ibeam.' + Path(__file__).stem)
 
 
-def new_health_server(port: int, check_status, get_shutdown_status,
+def new_health_server(port: int, check_ready, get_shutdown_status,
                       activate_callback: callable,
                       deactivate_callback: callable,
                       authenticate_callback: callable,
@@ -35,8 +35,7 @@ def new_health_server(port: int, check_status, get_shutdown_status,
                 self._send_ok()
 
         def _ready(self):
-            status = check_status()
-            if not status.authenticated:
+            if not check_ready():
                 return self._not_ready()
             self._send_ok()
 
@@ -58,31 +57,37 @@ def new_health_server(port: int, check_status, get_shutdown_status,
 
         def _status(self):
             result = get_status_json()
-            self._send_json(200, result)
+            self._send_json(200 if result.get('ready') else 503, result)
+
+        def _write_body(self, body: bytes):
+            try:
+                self.wfile.write(body)
+            except (BrokenPipeError, ConnectionResetError):
+                _LOGGER.debug('Health check client disconnected before the response was written')
 
         def _send_ok(self):
             self.send_response(200)
             self.send_header('Content-type', 'text/html')
             self.end_headers()
-            self.wfile.write('OK'.encode())
+            self._write_body(b'OK')
 
         def _send_500(self):
             self.send_response(500)
             self.send_header('Content-type', 'text/html')
             self.end_headers()
-            self.wfile.write('Internal Error'.encode())
+            self._write_body(b'Internal Error')
 
         def _not_ready(self):
             self.send_response(503)
             self.send_header('Content-type', 'text/html')
             self.end_headers()
-            self.wfile.write('Not Ready'.encode())
+            self._write_body(b'Not Ready')
 
         def _send_json(self, code, data):
             self.send_response(code)
             self.send_header('Content-type', 'application/json')
             self.end_headers()
-            self.wfile.write(json.dumps(data).encode())
+            self._write_body(json.dumps(data).encode())
 
         def log_message(self, format, *args):
             # Suppress default request logging for /livez and /readyz
@@ -91,7 +96,8 @@ def new_health_server(port: int, check_status, get_shutdown_status,
                     return
             _LOGGER.debug(format % args)
 
-    server = HTTPServer(('', port), HealthzHandler)
+    server = ThreadingHTTPServer(('', port), HealthzHandler)
+    server.daemon_threads = True
     t = threading.Thread(target=server.serve_forever, daemon=True)
     t.start()
     _LOGGER.info(f'Health server started at port={port}')

@@ -47,6 +47,8 @@ twoFa:
 #   maintenanceInterval: 60  # 维护检查间隔（秒）
 #   healthServerPort: 5001   # 健康检查服务端口
 #   requestTimeout: 15       # 请求超时时间（秒）
+#   gatewayTimeoutRestartThreshold: 3 # 连续几个维护周期超时后重启本地 Gateway；0 表示禁用
+#   gatewayRestartCooldown: 300 # 自动重启 Gateway 的最短间隔（秒）
 #   startActive: true        # 启动时是否自动认证（false 为手动模式）
 
 ### 日志配置 ###
