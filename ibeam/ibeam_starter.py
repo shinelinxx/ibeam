@@ -147,6 +147,8 @@ if __name__ == '__main__':
         spawn_new_processes=cnf.SPAWN_NEW_PROCESSES,
         maintenance_interval=cnf.MAINTENANCE_INTERVAL,
         request_retries=cnf.REQUEST_RETRIES,
+        gateway_timeout_restart_threshold=cnf.GATEWAY_TIMEOUT_RESTART_THRESHOLD,
+        gateway_restart_cooldown=cnf.GATEWAY_RESTART_COOLDOWN,
         active=cnf.START_ACTIVE,
     )
 

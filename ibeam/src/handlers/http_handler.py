@@ -47,6 +47,8 @@ class Status():
                  server_name: str = None,
                  server_version: str = None,
                  expires: int = None,
+                 error_type: str = None,
+                 error_code = None,
                  ):
         self.running = running
         self.session = session
@@ -61,6 +63,8 @@ class Status():
         self.server_name = server_name
         self.server_version = server_version
         self.expires = expires
+        self.error_type = error_type
+        self.error_code = error_code
 
     def expiration_time(self):
         if self.expires is None:
@@ -159,14 +163,19 @@ class HttpHandler():
 
                 if e.code == 401:
                     # the gateway is running but there is no active session
-                    pass
+                    status.error_type = 'unauthorized'
+                    status.error_code = e.code
 
                 elif e.code == 500 and 'Internal Server Error' in str(e):
+                    status.error_type = 'upstream_error'
+                    status.error_code = e.code
                     _LOGGER.error(f'IBKR server error: "{e}". One of reasons for this error is IBKR server restart.')
                     status.session = False  # ensure we reauthenticate
 
 
                 elif e.code == 503 and 'Service Unavailable' in str(e):
+                    status.error_type = 'upstream_unavailable'
+                    status.error_code = e.code
                     _LOGGER.error(f'IBKR service unavailable: "{e}". It seems IBKR servers are not ready to handle requests. We may need to wait until the servers are ready.')
                     status.session = False  # ensure we reauthenticate
 
@@ -196,13 +205,19 @@ class HttpHandler():
                     _LOGGER.error(
                         f'Connection timeout after {self.request_timeout} seconds. Consider increasing timeout by setting IBEAM_REQUEST_TIMEOUT environment variable. Error: {reason}')
                     status.running = True
+                    status.error_type = 'gateway_timeout'
+                    status.error_code = 'timeout'
 
                 elif 'Connection refused' in reason:
                     _LOGGER.info(
                         f'Gateway running but not serving yet. Consider increasing IBEAM_GATEWAY_STARTUP timeout. Error: {reason}')
                     status.running = True
+                    status.error_type = 'gateway_unavailable'
+                    status.error_code = 'connection_refused'
 
                 elif 'An existing connection was forcibly closed by the remote host' in reason:
+                    status.error_type = 'gateway_reset'
+                    status.error_code = 'connection_reset'
                     _LOGGER.error(
                         'Connection to Gateway was forcibly closed by the remote host. This means something is closing the Gateway process.')
 
