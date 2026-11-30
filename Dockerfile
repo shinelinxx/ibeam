@@ -5,7 +5,10 @@ ENV PLAYWRIGHT_BROWSERS_PATH=/opt/pw-browsers
 
 COPY requirements.txt /srv/requirements.txt
 
-RUN python -m venv /opt/venv && \
+RUN apt-get update && \
+    DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends libatomic1 && \
+    rm -rf /var/lib/apt/lists/* && \
+    python -m venv /opt/venv && \
     /opt/venv/bin/pip install --no-cache-dir -r /srv/requirements.txt && \
     /opt/venv/bin/playwright install chromium
 
@@ -28,7 +31,7 @@ RUN \
     # JRE（IB Gateway 必需）+ Chromium 运行时共享库
     apt-get update && \
     DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
-        default-jre-headless curl \
+        default-jre-headless curl libatomic1 \
         libnss3 libnspr4 libatk1.0-0 libatk-bridge2.0-0 libcups2 libdrm2 \
         libxkbcommon0 libatspi2.0-0 libxcomposite1 libxdamage1 libxfixes3 \
         libxrandr2 libgbm1 libpango-1.0-0 libcairo2 libasound2 libdbus-1-3 \
