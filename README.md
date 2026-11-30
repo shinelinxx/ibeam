@@ -126,6 +126,25 @@ services:
 5. 启动定时维护循环（tickle + validate），保持会话活跃
 6. 会话过期或竞争时自动重新认证
 
+## Client Portal Gateway 版本管理与校验
+
+仓库采用静态锁定方案管理内置 `clientportal.gw/`，通过 [`clientportal.gw/VERSION.json`](clientportal.gw/VERSION.json) 锁定官方源 URL、`ETag`、`Last-Modified` 及核心 JAR SHA256，确保容器离线确定性构建。
+
+可使用零依赖脚本 [`support/gateway_sync.py`](support/gateway_sync.py) 执行校验、探测与安全同步：
+
+```bash
+# 校验本地核心 JAR SHA256/Manifest、冗余文件清理及 root/conf.yaml 容器契约
+python3 support/gateway_sync.py --verify
+
+# 探测 IBKR 官方 clientportal.gw.zip 是否有更新（退出码：0=最新，2=有更新，1=错误）
+python3 support/gateway_sync.py --check
+
+# 安全同步官方包（自动保留定制 root/conf.yaml 并剔除 demo/gateway.demo.js 等冗余文件）
+python3 support/gateway_sync.py --update
+```
+
+> **契约说明**：`clientportal.gw/root/conf.yaml` 必须保持 `listenPort: 5000`、`listenSsl: false` 且不设置 `ips.allow` 白名单，否则会导致 Docker 容器网段访问与健康检查失败。
+
 ## 安全提示
 
 - 凭据需以环境变量形式存储，存在安全风险

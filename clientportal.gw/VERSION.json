@@ -1,0 +1,25 @@
+{
+  "schemaVersion": 1,
+  "channel": "stable",
+  "sourceUrl": "https://download2.interactivebrokers.com/portal/clientportal.gw.zip",
+  "etag": "\"c2b67c3c10259ecb1313cdfc2a49ae91:1682365498.01274\"",
+  "lastModified": "Mon, 24 Apr 2023 19:44:58 GMT",
+  "contentLength": 10542956,
+  "zipSha256": "2f2d380b2f9424520ff5f9c11fe45e82ef39459329ac056258a3274bea6f76f9",
+  "coreJar": {
+    "path": "dist/ibgroup.web.core.iblink.router.clientportal.gw.jar",
+    "implementationVersion": "ibgroup.web.core.iblink.router.clientportal.gw-20230424154245",
+    "whenBuilt": "2023-04-24T15:42:44-0400",
+    "sha256": "95b0a0b20a6b1c2013d5f7f737d4ecf03afac6f71a28ace41fcfdb608ce0e97f"
+  },
+  "preservedFiles": [
+    "root/conf.yaml"
+  ],
+  "excludedFiles": [
+    "root/webapps/demo/gateway.demo.js",
+    "root/conf.alpha.yaml",
+    "root/conf.api.alpha.yaml",
+    "root/conf.tws.yaml"
+  ],
+  "verifiedAt": "2026-11-30"
+}
