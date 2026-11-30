@@ -8,5 +8,11 @@ services:
     ports:
       - 5002:5000 # IB Gateway Web API 端口 (宿主机5002->容器5000)
       - 5001:5001 # IBeam 健康检查端口
+    environment:
+      # 维护窗口容错：增大重试间隔和次数，避免在 IBKR 维护期间耗尽登录尝试后自杀
+      - IBEAM_RESTART_WAIT=120
+      - IBEAM_REAUTHENTICATE_WAIT=60
+      - IBEAM_MAX_REAUTHENTICATE_RETRIES=10
+      - IBEAM_MAX_FAILED_AUTH=10
     network_mode: bridge    # clientportal.gw 要求
     restart: 'no'           # 防止超过 IBEAM_MAX_FAILED_AUTH 次数
