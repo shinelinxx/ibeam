@@ -6,6 +6,10 @@ import unittest
 from urllib.error import HTTPError
 from urllib.request import urlopen
 
+from tests.ibeam.src._stub_deps import ensure_optional_deps_stubbed
+
+ensure_optional_deps_stubbed()
+
 from ibeam.src.gateway_client import GatewayClient
 from ibeam.src.health_server import new_health_server
 from ibeam.src.handlers.http_handler import HttpHandler, Status

@@ -4,19 +4,32 @@ from __future__ import annotations
 
 import hashlib
 import http.server
+import importlib.util
 import json
 import os
 import shutil
 import stat
+import sys
 import tempfile
 import threading
 import unittest
 import zipfile
 from pathlib import Path
 
-from support import gateway_sync
-
 REPO_ROOT = Path(__file__).resolve().parent.parent.parent
+
+
+def _load_gateway_sync():
+    module_path = REPO_ROOT / "support" / "gateway_sync.py"
+    spec = importlib.util.spec_from_file_location("repo_support_gateway_sync", module_path)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+gateway_sync = _load_gateway_sync()
 REAL_GATEWAY_DIR = REPO_ROOT / "clientportal.gw"
 REAL_VERSION_FILE = REAL_GATEWAY_DIR / "VERSION.json"
 REAL_CONF_YAML = REAL_GATEWAY_DIR / "root" / "conf.yaml"

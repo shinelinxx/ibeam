@@ -1,251 +1,244 @@
-"""
-Tests for ibeam.src.gateway_client
-"""
-import ibeam.src.var
+"""Unit tests for GatewayClient and SecretsHandler (Playwright architecture)."""
+
+from __future__ import annotations
+
+import logging
 import os
-import pytest
-import random
-import socket
-import string
-import types
-
-from contextlib import closing
-
+import tempfile
+import unittest
+from pathlib import Path
+from types import SimpleNamespace
 from unittest import mock
 
-from ibeam.src.gateway_client import SECRETS_SOURCE_ENV
-from ibeam.src.gateway_client import SECRETS_SOURCE_FS
+from tests.ibeam.src._stub_deps import ensure_optional_deps_stubbed
+
+ensure_optional_deps_stubbed()
+
 from ibeam.src.gateway_client import GatewayClient
-from ibeam.src.secrets_handler import secret_value
+from ibeam.src.handlers.http_handler import Status
+from ibeam.src.handlers.secrets_handler import (
+    SECRETS_SOURCE_ENV,
+    SECRETS_SOURCE_FS,
+    SecretsHandler,
+)
 
 
-def next_free_port(host='127.0.0.1'):
-    with closing(socket.socket(socket.AF_INET, socket.SOCK_STREAM)) as sock:
-        sock.bind((host, 0))
-        sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-        return sock.getsockname()[1]
+class _FakeHttpHandler:
+    def __init__(self, validate_results=None):
+        self._validate_results = list(validate_results or [True])
+        self.validate_calls = 0
+        self.reauthenticate_calls = 0
+        self.logout_calls = 0
+
+    def validate(self) -> bool:
+        self.validate_calls += 1
+        if self._validate_results:
+            return self._validate_results.pop(0)
+        return True
+
+    def reauthenticate(self):
+        self.reauthenticate_calls += 1
+        return None
+
+    def logout(self):
+        self.logout_calls += 1
+        return None
 
 
-@mock.patch('ibeam.src.gateway_client.input')
-@mock.patch('ibeam.src.gateway_client.getpass')
-def test_init_prompt(mock_input, mock_getpass):
-    """
-    GatewayClient.__init__ test stdout/stdin prompts for
-    secrets.
-    """
+class _FakeStrategyHandler:
+    def __init__(self, results=None):
+        self.on_status_update = None
+        self.login_handler = SimpleNamespace(failed_attempts=0)
+        self._results = list(results or [])
+        self.calls = 0
 
-    # record os.environ for later restoration
-    restore_env = dict(os.environ)
+    def try_authenticating(self, request_retries=1):
+        self.calls += 1
+        if self._results:
+            return self._results.pop(0)
+        return True, False, Status(running=True, session=True, connected=True, authenticated=True, session_id="S1", server_name="Srv1")
 
-    try:
-        # clear os.environ for testing, restore at the end
-        os.environ.clear()
 
-        # call fake_input when input and getpass are called
-        def fake_input(s):
-            return 'fake ' + s + 'response'
-        mock_input.side_effect = fake_input
-        mock_getpass.side_effect = fake_input
+class _FakeProcessHandler:
+    def __init__(self, kill_result=True):
+        self.start_calls = 0
+        self.kill_calls = 0
+        self.kill_result = kill_result
 
-        # test init w/o any setup, which should write prompts to
-        # stdout and should read stdin for the values
-        ibeam.src.var.HEALTH_SERVER_PORT = next_free_port()
+    def start_gateway(self):
+        self.start_calls += 1
+        return [101]
 
-        client = GatewayClient(
-            http_handler=None, inputs_handler=None, two_fa_handler=None)
+    def kill_gateway(self):
+        self.kill_calls += 1
+        return self.kill_result
 
+
+def _make_client(
+    *,
+    http_handler=None,
+    strategy_handler=None,
+    process_handler=None,
+    active=True,
+    log_heartbeat_interval=600,
+    validation_failure_reauth_threshold=3,
+    gateway_timeout_restart_threshold=3,
+    gateway_restart_cooldown=300,
+):
+    client = GatewayClient(
+        http_handler=http_handler or _FakeHttpHandler(),
+        strategy_handler=strategy_handler or _FakeStrategyHandler(),
+        process_handler=process_handler or _FakeProcessHandler(),
+        health_server_port=0,
+        spawn_new_processes=False,
+        maintenance_interval=60,
+        request_retries=2,
+        gateway_timeout_restart_threshold=gateway_timeout_restart_threshold,
+        gateway_restart_cooldown=gateway_restart_cooldown,
+        active=active,
+        log_heartbeat_interval=log_heartbeat_interval,
+        validation_failure_reauth_threshold=validation_failure_reauth_threshold,
+    )
+    client._scheduler = mock.MagicMock()
+    return client
+
+
+def _cleanup_client(client):
+    client.shutdown()
+    if getattr(client, "_health_server", None) is not None:
+        client._health_server.server_close()
+
+
+class SecretsHandlerTests(unittest.TestCase):
+    def test_env_and_fs_secret_reading_with_stripping(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            secret_file = Path(tmp) / "IBEAM_PASSWORD"
+            secret_file.write_text("\tmy-secret-pass\r\n", encoding="utf-8")
+
+            env_handler = SecretsHandler(secrets_source=SECRETS_SOURCE_ENV)
+            with mock.patch.dict(
+                os.environ,
+                {"IBEAM_ACCOUNT": "alice\r\n", "IBEAM_PASSWORD": "  pass  ", "IBEAM_KEY": "k1"},
+                clear=True,
+            ):
+                self.assertEqual("alice", env_handler.account)
+                self.assertEqual("pass  ", env_handler.secret_value("utf-8", "IBEAM_PASSWORD", lstrip=" ", rstrip="\r\n"))
+                self.assertEqual("k1", env_handler.key)
+
+            fs_handler = SecretsHandler(secrets_source=SECRETS_SOURCE_FS)
+            with mock.patch.dict(
+                os.environ,
+                {"IBEAM_PASSWORD": str(secret_file), "IBEAM_ACCOUNT": str(Path(tmp) / "missing")},
+                clear=True,
+            ):
+                self.assertEqual("my-secret-pass", fs_handler.secret_value("utf-8", "IBEAM_PASSWORD", lstrip="\t", rstrip="\r\n"))
+                self.assertIsNone(fs_handler.account)
+
+
+class GatewayClientMaintenanceTests(unittest.TestCase):
+    def test_init_binds_on_status_update_and_handles_activate_deactivate(self):
+        strategy = _FakeStrategyHandler()
+        http = _FakeHttpHandler()
+        proc = _FakeProcessHandler()
+        client = _make_client(http_handler=http, strategy_handler=strategy, process_handler=proc, active=False)
         try:
-            assert client.account == 'fake Account: response'
-            assert client.password == 'fake Password: response'
-            assert client.key == 'fake Key: response'
+            self.assertEqual(client._record_status, strategy.on_status_update)
+            self.assertFalse(client.active)
+            self.assertFalse(client.is_ready())
+
+            self.assertTrue(client.on_activate())
+            self.assertTrue(client.active)
+
+            self.assertTrue(client.on_deactivate())
+            self.assertFalse(client.active)
+            self.assertEqual(1, http.logout_calls)
+            self.assertEqual(1, proc.kill_calls)
         finally:
-            client.kill()
-    finally:
-        os.environ.update(restore_env)
+            _cleanup_client(client)
 
-def test_secret_value(tmpdir):
-    """
-    GatewayClient.secret_value tests both via init and when
-    directly called
-    """
+    def test_session_id_change_tracked_and_logged_without_false_positives(self):
+        statuses = [
+            (True, False, Status(running=True, session=True, connected=True, authenticated=True, session_id="S_A", server_name="JifH1")),
+            (True, False, Status(running=True, session=True, connected=True, authenticated=True, session_id="S_A", server_name="JifH1")),
+            (True, False, Status(running=True, session=True, connected=True, authenticated=True, session_id="S_B", server_name="JifH1")),
+        ]
+        client = _make_client(
+            http_handler=_FakeHttpHandler([True, True, True]),
+            strategy_handler=_FakeStrategyHandler(statuses),
+            log_heartbeat_interval=600,
+        )
+        try:
+            with self.assertLogs("ibeam.gateway_client", level="DEBUG") as cm:
+                client._maintenance()
+                self.assertEqual(0, client.get_status_json()["sessionChangeCount"])
+                client._maintenance()
+                self.assertEqual(0, client.get_status_json()["sessionChangeCount"])
+                client._maintenance()
+                self.assertEqual(1, client.get_status_json()["sessionChangeCount"])
 
-    # rnd generates a random value w/o any control
-    # characters
-    def rnd(n=16):
-        c = string.ascii_letters + string.digits + string.punctuation
-        return ''.join(random.choice(c) for i in range(n))
+            output = "\n".join(cm.output)
+            self.assertIn("Session ID changed without relogin: S_A -> S_B", output)
+            # Second cycle is steady-state within heartbeat interval -> Maintenance logged at DEBUG, not INFO
+            self.assertIn("DEBUG:ibeam.gateway_client:Maintenance", output)
+            # Third cycle changed session_id -> Gateway running logged at INFO again
+            self.assertIn("INFO:ibeam.gateway_client:Gateway running and authenticated, session id: S_B", output)
+        finally:
+            _cleanup_client(client)
 
-    # basic tests to run include specifying the secrets
-    # directly, reading them from the environment, and
-    # reading them from the filesystem
-    tests = [
-        types.SimpleNamespace(
-            name='passed values',
-            source=None,
-            initial_env={
-            },
-        ),
-        types.SimpleNamespace(
-            name='env values w/o IBEAM_SECRETS_SOURCE',
-            source=SECRETS_SOURCE_ENV,
-            initial_env={
-            },
-        ),
-        types.SimpleNamespace(
-            name='env values w/ IBEAM_SECRETS_SOURCE',
-            source=SECRETS_SOURCE_ENV,
-            initial_env={
-                'IBEAM_SECRETS_SOURCE': SECRETS_SOURCE_ENV,
-            },
-        ),
-        types.SimpleNamespace(
-            name='fs values w/ IBEAM_SECRETS_SOURCE',
-            source=SECRETS_SOURCE_FS,
-            initial_env={
-                'IBEAM_SECRETS_SOURCE': SECRETS_SOURCE_FS,
-            },
-        ),
-    ]
+    def test_validation_failures_trigger_lightweight_reauthenticate_at_threshold(self):
+        statuses = [
+            (True, False, Status(running=True, session=True, connected=True, authenticated=True, session_id="S1")),
+            (True, False, Status(running=True, session=True, connected=True, authenticated=True, session_id="S1")),
+            (True, False, Status(running=True, session=True, connected=True, authenticated=True, session_id="S1")),
+        ]
+        http = _FakeHttpHandler([False, False, False])
+        client = _make_client(
+            http_handler=http,
+            strategy_handler=_FakeStrategyHandler(statuses),
+            validation_failure_reauth_threshold=3,
+        )
+        try:
+            client._maintenance()
+            self.assertEqual(0, http.reauthenticate_calls)
+            self.assertFalse(client.is_ready())
+            client._maintenance()
+            self.assertEqual(0, http.reauthenticate_calls)
+            client._maintenance()
+            self.assertEqual(1, http.reauthenticate_calls)
+            self.assertEqual(0, client._consecutive_validation_failures)
+        finally:
+            _cleanup_client(client)
 
-    # names of the secret values
-    ibeam_fields = [
-        'IBEAM_ACCOUNT',
-        'IBEAM_PASSWORD',
-        'IBEAM_KEY',
-    ]
+    def test_manual_authenticate_suppresses_shutdown_and_resets_failed_attempts(self):
+        strategy = _FakeStrategyHandler([
+            (False, True, Status(running=True, session=False)),
+        ])
+        strategy.login_handler.failed_attempts = 4
+        client = _make_client(strategy_handler=strategy, active=False)
+        try:
+            client._should_shutdown = True
+            res = client.on_authenticate()
+            self.assertFalse(res["success"])
+            self.assertFalse(client.get_shutdown_status())
+            self.assertTrue(client.active)
+            self.assertEqual(0, strategy.login_handler.failed_attempts)
+        finally:
+            _cleanup_client(client)
 
-    for test in tests:
-        # GatewayClient init variables
-        account = None
-        password = None
-        key = None
+    def test_timeout_streak_respects_cooldown(self):
+        client = _make_client(gateway_timeout_restart_threshold=2, gateway_restart_cooldown=300)
+        try:
+            t_status = Status(running=True, error_type="gateway_timeout")
+            self.assertFalse(client._maybe_restart_unresponsive_gateway(t_status))
+            self.assertTrue(client._maybe_restart_unresponsive_gateway(t_status))
+            self.assertEqual(1, client.process_handler.kill_calls)
+            # Immediate next streak hits cooldown
+            self.assertFalse(client._maybe_restart_unresponsive_gateway(t_status))
+            self.assertFalse(client._maybe_restart_unresponsive_gateway(t_status))
+            self.assertEqual(1, client.process_handler.kill_calls)
+        finally:
+            _cleanup_client(client)
 
-        # generate random secret values
-        for field in ibeam_fields:
-            setattr(test, field, rnd())
 
-        # setup test state based on the test.source value
-        if test.source is None:
-            # passing init values directly
-            account = test.IBEAM_ACCOUNT
-            password = test.IBEAM_PASSWORD
-            key = test.IBEAM_KEY
-
-            # noop test_setup
-            def test_setup(test, lappend='', rappend=''):
-                return mock.patch.dict(os.environ, {})
-
-        elif test.source == SECRETS_SOURCE_ENV:
-            # test_setup sets the source and copies the
-            # secrets into the environment
-            def test_setup(test, lappend='', rappend=''):
-                environ = test.initial_env
-                for field in ibeam_fields:
-                    environ[field] = lappend + getattr(test, field) + rappend
-                return mock.patch.dict(os.environ, environ)
-        elif test.source == SECRETS_SOURCE_FS:
-            # test_setup sets the source and copies the
-            # secrets onto the filesystem, setting the
-            # filepath into the environment
-            def test_setup(test, lappend='', rappend=''):
-                environ = test.initial_env
-                for field in ibeam_fields:
-                    environ[field] = os.path.join(tmpdir, field)
-                    with open(environ[field], 'wt', encoding='UTF-8') as fh:
-                        fh.write(lappend + getattr(test, field) + rappend)
-                return mock.patch.dict(os.environ, environ)
-        else:
-            pytest.fail(f'unhandled test test source: {test.source}')
-
-        # test via the GatewayClient init routine
-        with test_setup(test):
-
-            # test init which will call secret_value
-            ibeam.src.var.HEALTH_SERVER_PORT = next_free_port()
-
-            client = GatewayClient(
-                http_handler=None, inputs_handler=None, two_fa_handler=None,
-                account=account, password=password, key=key)
-
-            try:
-                # test the env or fs read values
-                assert client.account == test.IBEAM_ACCOUNT
-                assert client.password == test.IBEAM_PASSWORD
-                assert client.key == test.IBEAM_KEY
-
-                # test secret_value w/ left appended text
-                if test.source is not None:
-                    with test_setup(test, lappend='\t'):
-
-                        # read the test values from the fs
-                        if test.source == SECRETS_SOURCE_FS:
-                            fs_val = {}
-                            for field in ibeam_fields:
-                                with open(os.environ[field],
-                                          mode='rt', encoding='UTF-8') as fh:
-                                    fs_val[field] = fh.read()
-
-                        # test secret_value
-                        for field in ibeam_fields:
-                            val = secret_value(client.secrets_handler.secrets_source, client.encoding,
-                                               name=field, lstrip='\t')
-
-                            assert val == getattr(test, field)
-                            assert not val.startswith('\t')
-
-                            if test.source == SECRETS_SOURCE_ENV:
-                                assert os.environ[field].startswith('\t')
-                            elif test.source == SECRETS_SOURCE_FS:
-                                assert fs_val[field].startswith('\t')
-
-                # test secret_value w/ right appended text
-                if test.source is not None:
-                    with test_setup(test, rappend='\t'):
-
-                        # read the test values from the fs
-                        if test.source == SECRETS_SOURCE_FS:
-                            fs_val = {}
-                            for field in ibeam_fields:
-                                with open(os.environ[field],
-                                          mode='rt', encoding='UTF-8') as fh:
-                                    fs_val[field] = fh.read()
-
-                        # test secret_value
-                        for field in ibeam_fields:
-                            val = secret_value(client.secrets_handler.secrets_source, client.encoding,
-                                               name=field, rstrip='\t')
-
-                            assert val == getattr(test, field)
-                            assert not val.endswith('\t')
-
-                            if test.source == SECRETS_SOURCE_ENV:
-                                assert os.environ[field].endswith('\t')
-                            elif test.source == SECRETS_SOURCE_FS:
-                                assert fs_val[field].endswith('\t')
-
-                # test secret_value w/o any text that needs
-                # stripping
-                if test.source is not None:
-                    with test_setup(test):
-
-                        # read the test values from the fs
-                        if test.source == SECRETS_SOURCE_FS:
-                            fs_val = {}
-                            for field in ibeam_fields:
-                                with open(os.environ[field],
-                                          mode='rt', encoding='UTF-8') as fh:
-                                    fs_val[field] = fh.read()
-
-                        # test secret_value
-                        for field in ibeam_fields:
-                            val = secret_value(client.secrets_handler.secrets_source, client.encoding, name=field)
-
-                            assert val == getattr(test, field)
-
-                            if test.source == SECRETS_SOURCE_ENV:
-                                assert os.environ[field] == val
-                            elif test.source == SECRETS_SOURCE_FS:
-                                assert fs_val[field] == val
-
-            finally:
-                client.kill()
+if __name__ == "__main__":
+    unittest.main()

@@ -10,9 +10,11 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from ibeam.src import config_loader, var
-
 REPO_ROOT = Path(__file__).resolve().parent.parent.parent
+if str(REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT))
+
+from ibeam.src import config_loader, var
 
 
 def _minimal_yaml_safe_load(text: str) -> dict:
@@ -79,6 +81,20 @@ class ConfigBackwardCompatTests(unittest.TestCase):
             ("ibeam.service.startActive", "IBEAM_START_ACTIVE"),
             ("gateway.baseUrl", "IBEAM_GATEWAY_BASE_URL"),
             ("ibeam.gateway.baseUrl", "IBEAM_GATEWAY_BASE_URL"),
+            ("auth.countTimeoutAsFailed", "IBEAM_COUNT_TIMEOUT_AS_FAILED"),
+            ("ibeam.auth.countTimeoutAsFailed", "IBEAM_COUNT_TIMEOUT_AS_FAILED"),
+            ("driver.disableDevShmUsage", "IBEAM_DISABLE_DEV_SHM_USAGE"),
+            ("ibeam.driver.disableDevShmUsage", "IBEAM_DISABLE_DEV_SHM_USAGE"),
+            ("twoFa.totpMinRemainingSeconds", "IBEAM_TOTP_MIN_REMAINING_SECONDS"),
+            ("ibeam.twoFa.totpMinRemainingSeconds", "IBEAM_TOTP_MIN_REMAINING_SECONDS"),
+            ("service.statusCheckTimeout", "IBEAM_STATUS_CHECK_TIMEOUT"),
+            ("ibeam.service.statusCheckTimeout", "IBEAM_STATUS_CHECK_TIMEOUT"),
+            ("service.validationFailureReauthThreshold", "IBEAM_VALIDATION_FAILURE_REAUTH_THRESHOLD"),
+            ("ibeam.service.validationFailureReauthThreshold", "IBEAM_VALIDATION_FAILURE_REAUTH_THRESHOLD"),
+            ("logging.retentionDays", "IBEAM_LOG_RETENTION_DAYS"),
+            ("ibeam.logging.retentionDays", "IBEAM_LOG_RETENTION_DAYS"),
+            ("logging.heartbeatInterval", "IBEAM_LOG_HEARTBEAT_INTERVAL"),
+            ("ibeam.logging.heartbeatInterval", "IBEAM_LOG_HEARTBEAT_INTERVAL"),
         ]
         for yaml_key, env_key in required_pairs:
             self.assertEqual(env_key, config_loader._YAML_TO_ENV.get(yaml_key))
