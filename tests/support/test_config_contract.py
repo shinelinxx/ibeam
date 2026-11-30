@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import os
 import sys
 import tempfile
@@ -55,7 +56,7 @@ def _minimal_yaml_safe_load(text: str) -> dict:
 def _ensure_yaml_module():
     try:
         import yaml  # type: ignore
-        return mock.nullcontext()
+        return contextlib.nullcontext()
     except ImportError:
         fake_yaml = types.ModuleType("yaml")
         fake_yaml.safe_load = lambda fh: _minimal_yaml_safe_load(fh.read())
@@ -147,6 +148,12 @@ ibeam:
             finally:
                 os.chdir(orig_cwd)
 
+    def test_ensure_yaml_module_works_when_yaml_installed(self):
+        fake_yaml = types.ModuleType("yaml")
+        with mock.patch.dict(sys.modules, {"yaml": fake_yaml}):
+            with _ensure_yaml_module() as ctx:
+                self.assertIsNone(ctx)
+
     def test_default_ports_and_docker_contracts(self):
         self.assertEqual("http://localhost:5000", var.GATEWAY_BASE_URL)
         self.assertEqual(5001, var.HEALTH_SERVER_PORT)
@@ -155,11 +162,20 @@ ibeam:
         self.assertIn('IBEAM_GATEWAY_DIR="/srv/clientportal.gw"', dockerfile)
         self.assertIn("COPY clientportal.gw /srv/clientportal.gw", dockerfile)
         self.assertIn("WORKDIR /srv/ibeam", dockerfile)
+        self.assertGreaterEqual(dockerfile.count("libatomic1"), 2)
 
-        compose = (REPO_ROOT / "docker-compose.yaml").read_text(encoding="utf-8")
-        self.assertIn(":/srv/ibeam/config.yaml:ro", compose)
-        self.assertIn(":5000", compose)
-        self.assertIn("5001:5001", compose)
+        for compose_name in ("docker-compose.yaml", "docker-compose.dev.yaml"):
+            compose = (REPO_ROOT / compose_name).read_text(encoding="utf-8")
+            self.assertIn(":/srv/ibeam/config.yaml:ro", compose)
+            self.assertIn(":5000", compose)
+            self.assertIn("5001:5001", compose)
+            for env_line in (
+                "IBEAM_RESTART_WAIT=120",
+                "IBEAM_REAUTHENTICATE_WAIT=60",
+                "IBEAM_MAX_REAUTHENTICATE_RETRIES=10",
+                "IBEAM_MAX_FAILED_AUTH=10",
+            ):
+                self.assertIn(env_line, compose)
 
 
 if __name__ == "__main__":
