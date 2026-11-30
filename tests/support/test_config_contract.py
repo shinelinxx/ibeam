@@ -168,7 +168,11 @@ ibeam:
             dockerfile,
             r"COPY\s+--chown=ibeam:ibeam\s+ibeam\s+/srv/ibeam",
         )
-        self.assertIn("chown ibeam:ibeam /srv/outputs", dockerfile)
+        self.assertIn("chown ibeam:ibeam /srv/outputs /srv/clientportal.gw /srv/ibeam", dockerfile)
+        self.assertLess(
+            dockerfile.index("chown ibeam:ibeam /srv/outputs /srv/clientportal.gw /srv/ibeam"),
+            dockerfile.index("COPY --chown=ibeam:ibeam clientportal.gw /srv/clientportal.gw"),
+        )
         self.assertIn("playwright install chromium --only-shell", dockerfile)
         self.assertIn("default-jre-headless", dockerfile)
         self.assertNotIn("fonts-noto-cjk", dockerfile)
