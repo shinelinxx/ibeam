@@ -4,7 +4,7 @@ import time
 from pathlib import Path
 from typing import Optional
 
-from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
+from playwright.sync_api import TimeoutError as PlaywrightTimeoutError, Error as PlaywrightError
 
 from ibeam.src.login.driver import save_screenshot, BrowserSession
 from ibeam.src.two_fa_handlers.two_fa_handler import TwoFaHandler
@@ -15,7 +15,10 @@ _NOTIFICATION_RESEND_RETRIES = int(os.environ.get('IBEAM_NOTIFICATION_RESEND_RET
 _NOTIFICATION_RESEND_INTERVAL = int(os.environ.get('IBEAM_NOTIFICATION_RESEND_INTERVAL', 10))
 """How many seconds between resend attempts."""
 
-_NOTIFICATION_RESEND_EL = os.environ.get('IBEAM_NOTIFICATION_RESEND_EL', "a[onclick*='resendNotification()']")
+_NOTIFICATION_RESEND_EL = os.environ.get(
+    'IBEAM_NOTIFICATION_RESEND_EL',
+    "a[onclick*='resendNotification()'], a.xyz-resendnotification",
+)
 """CSS selector for the resend notification button."""
 
 _LOGGER = logging.getLogger('ibeam.' + Path(__file__).stem)
@@ -31,13 +34,24 @@ class NotificationResendTwoFaHandler(TwoFaHandler):
             return False
 
         page = driver.page
-        try:
-            resend_loc = page.locator(_NOTIFICATION_RESEND_EL)
-            resend_loc.wait_for(state='visible', timeout=30000)
-            resend_loc.click()
-        except PlaywrightTimeoutError:
-            _LOGGER.error(f'Notification resend element not found: {_NOTIFICATION_RESEND_EL}. Aborting.')
-            return False
+        if depth > 0:
+            wait_time_ms = max(30, _NOTIFICATION_RESEND_INTERVAL) * 1000
+            try:
+                resend_loc = page.locator(_NOTIFICATION_RESEND_EL).first
+                resend_loc.wait_for(state='visible', timeout=wait_time_ms)
+            except PlaywrightTimeoutError:
+                _LOGGER.error(f'Notification resend element not found: {_NOTIFICATION_RESEND_EL}. Aborting.')
+                return False
+
+            # Retry click in case transient overlays or animations intercept the pointer
+            for attempt in range(5):
+                try:
+                    resend_loc.click(timeout=5000)
+                    break
+                except PlaywrightError as e:
+                    if attempt == 4:
+                        raise RuntimeError(f'Failed to click notification resend element after 5 retries: {e}') from e
+                    time.sleep(1)
 
         try:
             # Wait for success text to appear
@@ -47,7 +61,7 @@ class NotificationResendTwoFaHandler(TwoFaHandler):
             return True
         except PlaywrightTimeoutError:
             _LOGGER.info(
-                f'Success condition was not found when resending 2FA notification. '
+                f'Success condition was not found when waiting for 2FA notification. '
                 f'Reattempting {_NOTIFICATION_RESEND_RETRIES - depth - 1} more times.')
             return self.check_and_resend(driver, success_text, depth + 1)
 

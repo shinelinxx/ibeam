@@ -34,12 +34,56 @@ class Target():
         else:
             raise RuntimeError(f'Unknown target type: {self.type}@@{self.identifier}')
 
-    def identify(self, element_info: dict) -> bool:
-        """Identify if a trigger matches this target based on element attributes."""
+    def _matches_css_selector_dict(self, selector: str, element_info: dict) -> bool:
+        """Fallback CSS selector matching against extracted element_info dict."""
+        import re
+
+        el_id = element_info.get('id') or ''
+        el_classes = set((element_info.get('class') or '').split())
+        el_tag = (element_info.get('tag') or '').lower()
+
+        for part in selector.split(','):
+            part = part.strip()
+            if not part:
+                continue
+            # Strip Playwright-only pseudo selectors such as :visible
+            clean = re.sub(r':visible\b', '', part).strip()
+            if not clean:
+                continue
+            # Check tag prefix if present
+            tag_match = re.match(r'^([a-zA-Z][a-zA-Z0-9-]*)', clean)
+            if tag_match and el_tag and tag_match.group(1).lower() != el_tag:
+                continue
+            # Check #id tokens
+            id_tokens = re.findall(r'#([a-zA-Z0-9_-]+)', clean)
+            if id_tokens and not all(tok == el_id for tok in id_tokens):
+                continue
+            # Check .class tokens
+            class_tokens = re.findall(r'\.([a-zA-Z0-9_-]+)', clean)
+            if class_tokens and not all(tok in el_classes for tok in class_tokens):
+                continue
+            # Check [attr="value"] or [attr='value'] or [attr=value]
+            attr_tokens = re.findall(r'\[([a-zA-Z0-9_-]+)\s*=\s*["\']?([^"\'\]]+)["\']?\]', clean)
+            if attr_tokens and not all(str(element_info.get(k) or '') == v for k, v in attr_tokens):
+                continue
+            if tag_match or id_tokens or class_tokens or attr_tokens:
+                return True
+        return False
+
+    def identify(self, element_info: dict, locator: Optional[Locator] = None) -> bool:
+        """Identify if a trigger matches this target based on element attributes or browser DOM matching."""
         if self.type == 'ID':
             return self.identifier in (element_info.get('id') or '')
         elif self.type == 'CSS_SELECTOR':
-            return self.identifier.replace('.', ' ').strip() in (element_info.get('class') or '')
+            dom_locator = locator or (element_info.get('_locator') if isinstance(element_info, dict) else None)
+            if dom_locator is not None and hasattr(dom_locator, 'evaluate'):
+                import re
+                dom_selector = re.sub(r':visible\b', '', self.identifier).strip()
+                try:
+                    return bool(dom_locator.evaluate('(el, sel) => el.matches(sel)', dom_selector))
+                except Exception:
+                    pass
+            return self._matches_css_selector_dict(self.identifier, element_info)
         elif self.type == 'CLASS_NAME':
             return self.identifier in (element_info.get('class') or '')
         elif self.type == 'NAME':
@@ -58,6 +102,7 @@ Targets = dict[str, Target]
 
 
 def targets_from_versions(targets: Targets, versions: dict) -> Targets:
+    targets = targets.copy()
     version_target_user_name = Target(versions['USER_NAME_EL'])
     version_target_error = Target(versions['ERROR_EL'])
 
@@ -174,8 +219,10 @@ def _get_element_info(locator: Locator) -> dict:
             'class': locator.get_attribute('class') or '',
             'name': locator.get_attribute('name') or '',
             'for': locator.get_attribute('for') or '',
+            'placeholder': locator.get_attribute('placeholder') or '',
             'text': locator.inner_text(timeout=1000) if _is_text_element(locator) else '',
             'tag': locator.evaluate('el => el.tagName.toLowerCase()'),
+            '_locator': locator,
         }
     except Exception:
         return {}

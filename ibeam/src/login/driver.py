@@ -21,7 +21,8 @@ class DriverFactory():
                  headless: bool = True,
                  incognito: bool = True,
                  ui_scaling: float = 1,
-                 page_load_timeout: int = 15
+                 page_load_timeout: int = 15,
+                 disable_dev_shm_usage: Optional[bool] = None,
                  ):
         self.driver_path = driver_path
         self.name = name
@@ -29,6 +30,9 @@ class DriverFactory():
         self.incognito = incognito
         self.ui_scaling = ui_scaling
         self.page_load_timeout = page_load_timeout
+        self.disable_dev_shm_usage = (
+            var.DISABLE_DEV_SHM_USAGE if disable_dev_shm_usage is None else disable_dev_shm_usage
+        )
 
     def new_driver(self,
                    driver_path: str = None,
@@ -36,7 +40,8 @@ class DriverFactory():
                    headless: bool = None,
                    incognito: bool = None,
                    ui_scaling: float = None,
-                   page_load_timeout: int = None
+                   page_load_timeout: int = None,
+                   disable_dev_shm_usage: Optional[bool] = None,
                    ) -> 'BrowserSession':
 
         headless = headless if headless is not None else self.headless
@@ -44,9 +49,13 @@ class DriverFactory():
         ui_scaling = ui_scaling if ui_scaling is not None else self.ui_scaling
         page_load_timeout = page_load_timeout if page_load_timeout is not None else self.page_load_timeout
         name = name if name is not None else self.name
+        disable_dev_shm_usage = (
+            disable_dev_shm_usage if disable_dev_shm_usage is not None else self.disable_dev_shm_usage
+        )
 
         return start_driver(name=name, headless=headless, incognito=incognito,
-                            ui_scaling=ui_scaling, page_load_timeout=page_load_timeout)
+                            ui_scaling=ui_scaling, page_load_timeout=page_load_timeout,
+                            disable_dev_shm_usage=disable_dev_shm_usage)
 
 
 class BrowserSession():
@@ -89,8 +98,11 @@ def start_driver(name: str = 'default',
                  headless: bool = True,
                  incognito: bool = True,
                  ui_scaling: float = 1,
-                 page_load_timeout: int = 15
+                 page_load_timeout: int = 15,
+                 disable_dev_shm_usage: Optional[bool] = None,
                  ) -> Optional[BrowserSession]:
+    if disable_dev_shm_usage is None:
+        disable_dev_shm_usage = var.DISABLE_DEV_SHM_USAGE
     try:
         # APScheduler 的线程可能已有 asyncio event loop，
         # Playwright sync API 检测到已有 loop 时会报错，
@@ -104,16 +116,20 @@ def start_driver(name: str = 'default',
 
         try:
             pw = sync_playwright().start()
+            launch_args = [
+                '--no-sandbox',
+                '--ignore-certificate-errors',
+                '--disable-extensions',
+                '--dns-prefetch-disable',
+                '--disable-features=VizDisplayCompositor',
+                f'--force-device-scale-factor={ui_scaling}',
+            ]
+            if disable_dev_shm_usage:
+                launch_args.append('--disable-dev-shm-usage')
+
             browser = pw.chromium.launch(
                 headless=headless,
-                args=[
-                    '--no-sandbox',
-                    '--ignore-certificate-errors',
-                    '--disable-extensions',
-                    '--dns-prefetch-disable',
-                    '--disable-features=VizDisplayCompositor',
-                    f'--force-device-scale-factor={ui_scaling}',
-                ]
+                args=launch_args,
             )
 
             context_args = {

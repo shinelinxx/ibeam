@@ -115,16 +115,39 @@ def _try_starting_gateway(
 
     return server_process_pids
 
-def _kill_gateway(gateway_process_match:str):
+def _kill_gateway(gateway_process_match: str, grace_period: float = 5.0):
     processes = _find_procs_by_name(gateway_process_match)
     if not processes:
         _LOGGER.warning(f'Attempting to kill but could not find process named "{gateway_process_match}"')
         return False
 
     for process in processes:
-        process.terminate()
+        try:
+            process.terminate()
+        except (psutil.NoSuchProcess, psutil.AccessDenied):
+            pass
 
-    time.sleep(1)
+    deadline = time.monotonic() + max(grace_period, 0.0)
+    while time.monotonic() < deadline:
+        remaining = _find_procs_by_name(gateway_process_match)
+        if not remaining:
+            return True
+        time.sleep(0.5)
+
+    remaining = _find_procs_by_name(gateway_process_match)
+    if remaining:
+        _LOGGER.warning(
+            f'Gateway process(es) did not exit after SIGTERM ({grace_period}s); '
+            f'sending SIGKILL to pids {[getattr(p, "pid", "?") for p in remaining]}'
+        )
+        for process in remaining:
+            try:
+                process.kill()
+                if hasattr(process, 'wait'):
+                    process.wait(timeout=3)
+            except (psutil.NoSuchProcess, psutil.AccessDenied, psutil.TimeoutExpired):
+                pass
+        time.sleep(0.5)
 
     # double check we succeeded
     processes = _find_procs_by_name(gateway_process_match)

@@ -109,11 +109,18 @@ services:
 | `auth.pageLoadTimeout` | `IBEAM_PAGE_LOAD_TIMEOUT` | `15` | 页面加载超时（秒） |
 | `auth.errorScreenshots` | `IBEAM_ERROR_SCREENSHOTS` | `false` | 出错时截图 |
 | `auth.maxFailedAuth` | `IBEAM_MAX_FAILED_AUTH` | `5` | 最大失败次数 |
+| `auth.countTimeoutAsFailed` | `IBEAM_COUNT_TIMEOUT_AS_FAILED` | `false` | 是否将登录超时计入最大失败次数 |
+| `driver.disableDevShmUsage` | `IBEAM_DISABLE_DEV_SHM_USAGE` | 容器默认 `true` | 为 Chromium 启用 `--disable-dev-shm-usage` |
+| `twoFa.totpMinRemainingSeconds` | `IBEAM_TOTP_MIN_REMAINING_SECONDS` | `5` | TOTP 当前窗口剩余不足该秒数时等待下一周期 |
 | `service.maintenanceInterval` | `IBEAM_MAINTENANCE_INTERVAL` | `60` | 维护间隔（秒） |
+| `service.statusCheckTimeout` | `IBEAM_STATUS_CHECK_TIMEOUT` | `60` | 单轮状态轮询总超时上限（秒，0 表示禁用） |
+| `service.validationFailureReauthThreshold` | `IBEAM_VALIDATION_FAILURE_REAUTH_THRESHOLD` | `3` | 连续 SSO 校验失败触发轻量重认证阈值（0 禁用） |
 | `service.gatewayTimeoutRestartThreshold` | `IBEAM_GATEWAY_TIMEOUT_RESTART_THRESHOLD` | `3` | 连续超时达到阈值后重启本地 Gateway；0 表示禁用 |
 | `service.gatewayRestartCooldown` | `IBEAM_GATEWAY_RESTART_COOLDOWN` | `300` | 自动重启 Gateway 的最短间隔（秒） |
 | `service.healthServerPort` | `IBEAM_HEALTH_SERVER_PORT` | `5001` | 健康检查端口 |
 | `logging.level` | `IBEAM_LOG_LEVEL` | `INFO` | 日志级别 |
+| `logging.retentionDays` | `IBEAM_LOG_RETENTION_DAYS` | `14` | 按天轮转日志文件保留天数（0 表示不清理） |
+| `logging.heartbeatInterval` | `IBEAM_LOG_HEARTBEAT_INTERVAL` | `600` | 常态健康 INFO 心跳最短间隔（秒，0 表示每周期打印） |
 
 完整配置项请参考 [`ibeam/src/var.py`](ibeam/src/var.py)。
 

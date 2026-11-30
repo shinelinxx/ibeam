@@ -16,6 +16,10 @@ def to_bool(value):
     return bool(strtobool(str(value)))
 
 
+def _is_in_container() -> bool:
+    return os.path.exists('/.dockerenv') or os.path.exists('/run/.containerenv')
+
+
 INPUTS_DIR = os.environ.get('IBEAM_INPUTS_DIR', '/srv/inputs/')
 """Directory path of Inputs Directory."""
 
@@ -29,6 +33,9 @@ GATEWAY_DIR = os.environ.get('IBEAM_GATEWAY_DIR', UNDEFINED)
 
 CHROME_DRIVER_PATH = os.environ.get('IBEAM_CHROME_DRIVER_PATH', None)
 """Deprecated: Playwright manages its own browser. Kept for backward compatibility."""
+
+DISABLE_DEV_SHM_USAGE = to_bool(os.environ.get('IBEAM_DISABLE_DEV_SHM_USAGE', _is_in_container()))
+"""Whether to pass --disable-dev-shm-usage to Chromium. Defaults to True inside containers."""
 
 GATEWAY_STARTUP = int(os.environ.get('IBEAM_GATEWAY_STARTUP', 90))
 """How many seconds to wait for the Gateway to respond after its startup."""
@@ -50,6 +57,12 @@ LOG_TO_FILE = to_bool(os.environ.get('IBEAM_LOG_TO_FILE', True))
 
 LOG_FORMAT = os.environ.get('IBEAM_LOG_FORMAT', '%(asctime)s|%(levelname)-.1s| %(message)s')
 """Log format that is used by IBeam. """
+
+LOG_RETENTION_DAYS = int(os.environ.get('IBEAM_LOG_RETENTION_DAYS', 14))
+"""Number of days to retain daily rotating log files. Set to 0 to disable cleanup."""
+
+LOG_HEARTBEAT_INTERVAL = int(os.environ.get('IBEAM_LOG_HEARTBEAT_INTERVAL', 600))
+"""Minimum seconds between steady-state healthy INFO heartbeat logs. Set to 0 to log every cycle."""
 
 REQUEST_RETRIES = int(os.environ.get('IBEAM_REQUEST_RETRIES', 2))
 """How many times to reattempt a request to the gateway."""
@@ -166,21 +179,36 @@ AUTHENTICATION_STRATEGY = os.environ.get('IBEAM_AUTHENTICATION_STRATEGY', 'B')
 MAX_STATUS_CHECK_RETRIES = int(os.environ.get('IBEAM_MAX_STATUS_CHECK_RETRIES', 120))
 """How many times to reattempt the status check."""
 
+STATUS_CHECK_TIMEOUT = int(os.environ.get('IBEAM_STATUS_CHECK_TIMEOUT', 60))
+"""Maximum wall-clock seconds for a single status-check polling loop. Set to 0 to disable."""
+
 MAX_REAUTHENTICATE_RETRIES = int(os.environ.get('IBEAM_MAX_REAUTHENTICATE_RETRIES', 3))
 """How many times to reattempt the reauthentication before restarting the Gateway."""
+
+VALIDATION_FAILURE_REAUTH_THRESHOLD = int(os.environ.get('IBEAM_VALIDATION_FAILURE_REAUTH_THRESHOLD', 3))
+"""Consecutive SSO validation failures before triggering a lightweight reauthenticate. Set to 0 to disable."""
 
 UI_SCALING = float(os.environ.get('IBEAM_UI_SCALING', 1))
 """The resolution UI scaling to be used by the browser."""
 
 ########### TWO-FACTOR AUTHENTICATION ###########
 
-TWO_FA_EL_ID = os.environ.get('IBEAM_TWO_FA_EL_ID', 'CSS_SELECTOR@@#xyz-field-bronze-response:visible, #xyz-field-silver-response:visible')
+TWO_FA_EL_ID = os.environ.get(
+    'IBEAM_TWO_FA_EL_ID',
+    'CSS_SELECTOR@@#xyz-field-bronze-response:visible, #xyz-field-silver-response:visible, input[placeholder="Mobile Authenticator App Code"]:visible',
+)
 """HTML element check for if Gateway will require 2FA code authentication."""
 
-TWO_FA_NOTIFICATION_EL = os.environ.get('IBEAM_TWO_FA_NOTIFICATION_EL', 'CLASS_NAME@@login-step-notification')
+TWO_FA_NOTIFICATION_EL = os.environ.get(
+    'IBEAM_TWO_FA_NOTIFICATION_EL',
+    'CSS_SELECTOR@@.login-step-notification, .xyzblock-notification',
+)
 """HTML element check for if Gateway will require 2FA notification authentication."""
 
-TWO_FA_INPUT_EL_ID = os.environ.get('IBEAM_TWO_FA_INPUT_EL_ID', 'CSS_SELECTOR@@#xyz-field-bronze-response:visible, #xyz-field-silver-response:visible')
+TWO_FA_INPUT_EL_ID = os.environ.get(
+    'IBEAM_TWO_FA_INPUT_EL_ID',
+    'CSS_SELECTOR@@#xyz-field-bronze-response:visible, #xyz-field-silver-response:visible, input[placeholder="Mobile Authenticator App Code"]:visible',
+)
 """HTML element to input 2FA code into"""
 
 TWO_FA_HANDLER = os.environ.get('IBEAM_TWO_FA_HANDLER', None)
@@ -216,5 +244,8 @@ TOTP_DIGITS = int(os.environ.get('IBEAM_TOTP_DIGITS', 6))
 
 TOTP_PERIOD = int(os.environ.get('IBEAM_TOTP_PERIOD', 30))
 """Time period in seconds for TOTP code rotation. Default is 30."""
+
+TOTP_MIN_REMAINING_SECONDS = int(os.environ.get('IBEAM_TOTP_MIN_REMAINING_SECONDS', 5))
+"""If remaining seconds in the current TOTP window are below this threshold, wait for the next window."""
 
 all_variables = {key: value for key, value in vars().items() if (not key.startswith("__") and key.isupper() and key != 'UNDEFINED')}

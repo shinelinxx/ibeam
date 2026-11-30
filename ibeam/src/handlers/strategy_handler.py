@@ -42,6 +42,9 @@ def condition_not_competing(status:Status) -> bool:
 
     return False
 
+TRANSIENT_ERROR_TYPES = ('upstream_error', 'upstream_unavailable', 'gateway_timeout')
+
+
 class StrategyHandler():
 
     def __init__(self,
@@ -54,6 +57,8 @@ class StrategyHandler():
                  restart_wait:int,
                  max_reauthenticate_retries:int,
                  max_status_check_retries:int,
+                 status_check_timeout:int=60,
+                 on_status_update:callable=None,
                  ):
         self.http_handler = http_handler
         self.login_handler = login_handler
@@ -64,6 +69,15 @@ class StrategyHandler():
         self.restart_wait = restart_wait
         self.max_reauthenticate_retries = max_reauthenticate_retries
         self.max_status_check_retries = max_status_check_retries
+        self.status_check_timeout = max(int(status_check_timeout), 0)
+        self.on_status_update = on_status_update
+
+    def _notify_status_update(self, status: Status):
+        if self.on_status_update is not None and status is not None:
+            try:
+                self.on_status_update(status)
+            except Exception as e:
+                _LOGGER.debug(f'Ignoring status update callback error: {e}')
 
     def try_authenticating(self, request_retries=1) -> (bool, bool, Status):
 
@@ -75,6 +89,12 @@ class StrategyHandler():
 
         if not status.running:  # no gateway running
             _LOGGER.error('Cannot communicate with the Gateway. Consider increasing IBEAM_GATEWAY_STARTUP')
+            return False, False, status
+        elif status.error_type in TRANSIENT_ERROR_TYPES:
+            _LOGGER.warning(
+                f'Transient Gateway/upstream error ({status.error_type}, code={status.error_code}); '
+                f'skipping browser re-login and waiting for next maintenance cycle.'
+            )
             return False, False, status
         else:
             _LOGGER.info(f'Authentication strategy: "{self.authentication_strategy}"')
@@ -183,6 +203,13 @@ class StrategyHandler():
         # if we only just logged in and succeeded, this will not reauthenticate but only check status
         status = self._repeatedly_reauthenticate(self.max_reauthenticate_retries, condition_authenticated_true)
 
+        if status and status.error_type in ('upstream_error', 'upstream_unavailable'):
+            _LOGGER.warning(
+                f'Post-authentication encountered transient upstream error ({status.error_type}, code={status.error_code}); '
+                f'skipping Gateway kill and waiting for next maintenance cycle.'
+            )
+            return False, False, status
+
         if not status.running or not status.session or not status.connected or status.competing or not status.authenticated:
             _LOGGER.error(f'Repeatedly reauthenticating failed {self.max_reauthenticate_retries} times. Killing the Gateway and restarting the authentication process.')
 
@@ -207,11 +234,20 @@ class StrategyHandler():
             raise ValueError(f'Condition must be a callable, found: "{type(condition)}": {condition}')
 
         status = None
+        started_at = time.monotonic()
 
         for attempt in range(max_attempts):
             status = self.http_handler.get_status()
+            self._notify_status_update(status)
 
             if condition(status):
+                return status
+
+            if self.status_check_timeout > 0 and (time.monotonic() - started_at) >= self.status_check_timeout:
+                _LOGGER.warning(
+                    f'Status check timeout ({self.status_check_timeout}s) reached after {attempt + 1} attempts. '
+                    f'Consider adjusting IBEAM_STATUS_CHECK_TIMEOUT environment variable.'
+                )
                 return status
 
             if attempt < max_attempts - 1:
@@ -219,7 +255,7 @@ class StrategyHandler():
                 if attempt == 0:
                     _LOGGER.info(f'Repeating status check attempts another {max_attempts - attempt - 1} times')
 
-        _LOGGER.info(f'Max status check retries reached after {max_attempts} attempts. Consider increasing the retries by setting IBEAM_MAX_STATUS_CHECK_ATTEMPTS environment variable')
+        _LOGGER.info(f'Max status check retries reached after {max_attempts} attempts. Consider increasing the retries by setting IBEAM_MAX_STATUS_CHECK_RETRIES environment variable')
         return status
 
     def _repeatedly_reauthenticate(self, max_attempts=1, condition:callable=condition_authenticated_true):
@@ -235,8 +271,18 @@ class StrategyHandler():
             if condition(status):
                 return status
 
+            if status and status.error_type in TRANSIENT_ERROR_TYPES:
+                _LOGGER.warning(
+                    f'Stopping reauthentication loop due to transient error ({status.error_type}, code={status.error_code}).'
+                )
+                return status
+
             if attempt < max_attempts - 1:
-                self.http_handler.reauthenticate()
+                try:
+                    self.http_handler.reauthenticate()
+                except Exception as e:
+                    _LOGGER.error(f'Error during repeated reauthentication attempt {attempt + 2}: {e}')
+                    return status
                 _LOGGER.info(f'Repeated reauthentication attempt number {attempt + 2}')
 
         _LOGGER.info(f'Max reauthenticate retries reached after {max_attempts} attempts. Consider increasing the retries by setting IBEAM_MAX_REAUTHENTICATE_RETRIES environment variable')

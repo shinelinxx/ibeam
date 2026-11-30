@@ -166,18 +166,17 @@ class HttpHandler():
                     status.error_type = 'unauthorized'
                     status.error_code = e.code
 
-                elif e.code == 500 and 'Internal Server Error' in str(e):
+                elif e.code == 500:
                     status.error_type = 'upstream_error'
                     status.error_code = e.code
                     _LOGGER.error(f'IBKR server error: "{e}". One of reasons for this error is IBKR server restart.')
-                    status.session = False  # ensure we reauthenticate
+                    status.session = False
 
-
-                elif e.code == 503 and 'Service Unavailable' in str(e):
+                elif e.code == 503:
                     status.error_type = 'upstream_unavailable'
                     status.error_code = e.code
                     _LOGGER.error(f'IBKR service unavailable: "{e}". It seems IBKR servers are not ready to handle requests. We may need to wait until the servers are ready.')
-                    status.session = False  # ensure we reauthenticate
+                    status.session = False
 
                 else:  # todo: possibly other codes could appear when not authenticated, fix when necessary
                     try:
@@ -263,22 +262,44 @@ class HttpHandler():
         status = self.tickle(max_attempts=max_attempts)
 
         if status.session:
-            json_response = json.loads(status.response)
+            try:
+                json_response = json.loads(status.response)
+            except (json.JSONDecodeError, TypeError, ValueError) as e:
+                _LOGGER.warning(f'Failed to parse tickle response as JSON: {e}. Response: {status.response}')
+                status.authenticated = False
+                status.competing = False
+                status.connected = False
+                status.error_type = 'invalid_response'
+                return status
+
+            if not isinstance(json_response, dict):
+                _LOGGER.warning(f'Unexpected tickle JSON payload type ({type(json_response).__name__}), treating as not authenticated.')
+                status.authenticated = False
+                status.competing = False
+                status.connected = False
+                status.error_type = 'invalid_response'
+                return status
 
             iserver = json_response.get('iserver')
-            auth_status = iserver.get('authStatus') if iserver is not None else None
+            auth_status = iserver.get('authStatus') if isinstance(iserver, dict) else None
 
-            if auth_status is not None:
-                status.authenticated = auth_status['authenticated']
-                status.competing = auth_status['competing']
-                status.connected = auth_status['connected']
+            if isinstance(auth_status, dict):
+                status.authenticated = bool(auth_status.get('authenticated', False))
+                status.competing = bool(auth_status.get('competing', False))
+                status.connected = bool(auth_status.get('connected', False))
                 # some fields are not present if unauthenticated
-                status.server_name = auth_status.get('serverInfo', {}).get('serverName')
-                status.server_version = auth_status.get('serverInfo', {}).get('serverVersion')
+                server_info = auth_status.get('serverInfo')
+                if isinstance(server_info, dict):
+                    status.server_name = server_info.get('serverName')
+                    status.server_version = server_info.get('serverVersion')
 
-                status.collision = json_response.get('collission', False)
+                status.collision = bool(json_response.get('collission', False))
                 status.session_id = json_response.get('session')
-                status.expires = int(json_response['ssoExpires']) if 'ssoExpires' in json_response else None
+                sso_expires = json_response.get('ssoExpires')
+                try:
+                    status.expires = int(sso_expires) if sso_expires is not None else None
+                except (TypeError, ValueError):
+                    status.expires = None
             else:
                 _LOGGER.warning(f'Response does not contain expected "iserver.authStatus" structure, treating as not authenticated. Response: {status.response}')
                 status.authenticated = False
@@ -291,7 +312,15 @@ class HttpHandler():
         """Validate provides information on the current session. Works also after logout."""
         status = self.try_request(self.base_url + self.route_validate, 'GET')
         if status.session:
-            return json.loads(status.response)['RESULT']
+            try:
+                payload = json.loads(status.response)
+            except (json.JSONDecodeError, TypeError, ValueError) as e:
+                _LOGGER.warning(f'Failed to parse validate response as JSON: {e}. Response: {status.response}')
+                return False
+            if not isinstance(payload, dict) or 'RESULT' not in payload:
+                _LOGGER.warning(f'Validate response missing "RESULT" key. Response: {status.response}')
+                return False
+            return bool(payload['RESULT'])
         return False
 
     def tickle(self, max_attempts=1) -> Status:

@@ -30,21 +30,21 @@ def check_version(driver: BrowserSession) -> int:
     """Check for the IBKR website version.
 
     Versions:
+    * 2 = available from March 2023 (checked first to avoid 5s timeout on modern pages)
     * 1 = available until March 2023
-    * 2 = available from March 2023
     """
     page = driver.page
-    try:
-        loc = page.locator('[name="user_name"]')
-        loc.wait_for(state='attached', timeout=5000)
-        return 1
-    except PlaywrightTimeoutError:
-        pass
-
     try:
         loc = page.locator('[name="username"]')
         loc.wait_for(state='attached', timeout=5000)
         return 2
+    except PlaywrightTimeoutError:
+        pass
+
+    try:
+        loc = page.locator('[name="user_name"]')
+        loc.wait_for(state='attached', timeout=5000)
+        return 1
     except PlaywrightTimeoutError:
         pass
 
@@ -365,8 +365,16 @@ class LoginHandler():
             else:
                 _LOGGER.warning(f'Increased presubmit buffer to {self.presubmit_buffer}')
 
-        if (error_text == 'failed' or error_text == 'Invalid username password combination') and max_failed_auth > 0:
+        normalized_error = (error_text or '').strip().lower()
+        is_auth_failure = (
+            normalized_error in ('failed', 'invalid username password combination', 'authentication failed', 'action failed')
+            or 'authentication failed' in normalized_error
+            or 'action failed' in normalized_error
+            or 'invalid username' in normalized_error
+        )
+        if is_auth_failure and max_failed_auth > 0:
             self.failed_attempts += 1
+            _LOGGER.warning(f'Failed authentication attempt ({self.failed_attempts}/{self.max_failed_auth})')
             if self.failed_attempts >= self.max_failed_auth:
                 _LOGGER.critical(
                     f'######## ATTENTION! ######## Maximum number of failed authentication attempts '
@@ -472,15 +480,15 @@ class LoginHandler():
 
         website_version = check_version(driver)
 
-        targets = targets_from_versions(targets, self._VERSIONS[website_version])
-        _LOGGER.debug(f'Targets: {targets}')
+        resolved_targets = targets_from_versions(targets, self._VERSIONS[website_version])
+        _LOGGER.debug(f'Targets: {resolved_targets}')
 
-        wait_and_identify_trigger = partial(_wait_and_identify_trigger, targets, driver, self.oauth_timeout)
+        wait_and_identify_trigger = partial(_wait_and_identify_trigger, resolved_targets, driver, self.oauth_timeout)
 
-        wait_and_identify_trigger(_clickable(targets['USER_NAME']), skip_identify=True)
+        wait_and_identify_trigger(_clickable(resolved_targets['USER_NAME']), skip_identify=True)
         _LOGGER.info('Gateway auth webpage loaded')
 
-        return wait_and_identify_trigger
+        return wait_and_identify_trigger, resolved_targets, website_version
 
     def login(self) -> (bool, bool):
         """Logs into the currently running gateway.
@@ -495,7 +503,7 @@ class LoginHandler():
         success = False
         driver = None
         website_version = -1
-        targets = self.targets
+        targets = self.targets.copy()
 
         # No credentials configured — skip browser automation, let user log in manually
         if self.secrets_handler.account is None or self.secrets_handler.password is None:
@@ -508,7 +516,9 @@ class LoginHandler():
             _LOGGER.info(f'Loading auth webpage at {self.base_url + self.route_auth}')
             driver, display = start_up_browser(self.driver_factory)
 
-            wait_and_identify_trigger = self.load_page(targets, driver, self.base_url, self.route_auth)
+            wait_and_identify_trigger, targets, website_version = self.load_page(
+                self.targets, driver, self.base_url, self.route_auth
+            )
 
             immediate_attempts = 0
 
@@ -520,7 +530,9 @@ class LoginHandler():
                     wait_and_identify_trigger(_clickable(targets['USER_NAME']), skip_identify=True)
                 except (PlaywrightTimeoutError, Exception) as e:
                     _LOGGER.info(f'Page loaded but {targets["USER_NAME"]} is not clickable. Reloading webpage.')
-                    wait_and_identify_trigger = self.load_page(targets, driver, self.base_url, self.route_auth)
+                    wait_and_identify_trigger, targets, website_version = self.load_page(
+                        self.targets, driver, self.base_url, self.route_auth
+                    )
 
                 try:
                     self.attempt(targets, wait_and_identify_trigger, driver)

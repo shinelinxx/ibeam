@@ -58,6 +58,7 @@ if __name__ == '__main__':
         log_level=cnf.LOG_LEVEL,
         log_to_file=cnf.LOG_TO_FILE,
         outputs_dir=cnf.OUTPUTS_DIR,
+        log_retention_days=cnf.LOG_RETENTION_DAYS,
     )
 
 
@@ -83,6 +84,7 @@ if __name__ == '__main__':
     driver_factory = DriverFactory(
         ui_scaling=cnf.UI_SCALING,
         page_load_timeout=cnf.PAGE_LOAD_TIMEOUT,
+        disable_dev_shm_usage=cnf.DISABLE_DEV_SHM_USAGE,
     )
 
     has_credentials = bool(os.environ.get('IBEAM_ACCOUNT') and os.environ.get('IBEAM_PASSWORD'))
@@ -137,6 +139,7 @@ if __name__ == '__main__':
         restart_wait=cnf.RESTART_WAIT,
         max_reauthenticate_retries=cnf.MAX_REAUTHENTICATE_RETRIES,
         max_status_check_retries=cnf.MAX_STATUS_CHECK_RETRIES,
+        status_check_timeout=cnf.STATUS_CHECK_TIMEOUT,
     )
 
     client = GatewayClient(
@@ -150,6 +153,8 @@ if __name__ == '__main__':
         gateway_timeout_restart_threshold=cnf.GATEWAY_TIMEOUT_RESTART_THRESHOLD,
         gateway_restart_cooldown=cnf.GATEWAY_RESTART_COOLDOWN,
         active=cnf.START_ACTIVE,
+        log_heartbeat_interval=cnf.LOG_HEARTBEAT_INTERVAL,
+        validation_failure_reauth_threshold=cnf.VALIDATION_FAILURE_REAUTH_THRESHOLD,
     )
 
     def stop(signum, frame):
@@ -181,7 +186,7 @@ if __name__ == '__main__':
         while True:
             time.sleep(1)
     elif args.authenticate:
-        success, _ = strategy_handler.try_authenticating()
+        success, _shutdown, _status = strategy_handler.try_authenticating()
         _LOGGER.info(f'Gateway {"" if success else "not "}authenticated.')
     elif args.check:
         status = http_handler.get_status()

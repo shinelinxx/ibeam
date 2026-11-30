@@ -31,6 +31,8 @@ class GatewayClient():
                  gateway_timeout_restart_threshold: int = 3,
                  gateway_restart_cooldown: int = 300,
                  active:bool=True,
+                 log_heartbeat_interval: int = 600,
+                 validation_failure_reauth_threshold: int = 3,
                  ):
 
         self._should_shutdown = False
@@ -45,6 +47,8 @@ class GatewayClient():
         self.request_retries = request_retries
         self.gateway_timeout_restart_threshold = max(gateway_timeout_restart_threshold, 0)
         self.gateway_restart_cooldown = max(gateway_restart_cooldown, 0)
+        self.log_heartbeat_interval = max(int(log_heartbeat_interval), 0)
+        self.validation_failure_reauth_threshold = max(int(validation_failure_reauth_threshold), 0)
 
         self._concurrent_maintenance_attempts = 1
         self._authenticating = False
@@ -58,6 +62,14 @@ class GatewayClient():
         self._last_failure_reason = 'not_checked'
         self._gateway_timeout_streak = 0
         self._last_gateway_restart_at = 0.0
+        self._last_session_id = None
+        self._session_change_count = 0
+        self._consecutive_validation_failures = 0
+        self._last_heartbeat_log_at = 0.0
+
+        if hasattr(self.strategy_handler, 'on_status_update') and self.strategy_handler.on_status_update is None:
+            self.strategy_handler.on_status_update = self._record_status
+
         self._health_server = new_health_server(
             self.health_server_port,
             self.is_ready,
@@ -150,6 +162,7 @@ class GatewayClient():
                 'session': status.session,
                 'serverName': status.server_name,
                 'sessionId': status.session_id,
+                'sessionChangeCount': getattr(self, '_session_change_count', 0),
             }
 
     def start_and_authenticate(self, request_retries=1) -> (bool, bool, Status):
@@ -266,7 +279,21 @@ class GatewayClient():
             _LOGGER.info('Maintenance skipped, authentication in progress.')
             return
 
-        _LOGGER.info('Maintenance')
+        heartbeat_interval = getattr(self, 'log_heartbeat_interval', 600)
+        now = time.monotonic()
+        last_heartbeat = getattr(self, '_last_heartbeat_log_at', 0.0)
+        was_ready = getattr(self, '_cached_ready', False)
+        should_log_info = (
+            not was_ready
+            or heartbeat_interval == 0
+            or last_heartbeat == 0.0
+            or (now - last_heartbeat) >= heartbeat_interval
+        )
+
+        if should_log_info:
+            _LOGGER.info('Maintenance')
+        else:
+            _LOGGER.debug('Maintenance')
 
         self._authenticating = True
         try:
@@ -289,11 +316,46 @@ class GatewayClient():
             if self._health_server:
                 self._health_server.shutdown()
         elif success:
-            _LOGGER.info(f'Gateway running and authenticated, session id: {status.session_id}, server name: {status.server_name}')
+            prev_session_id = getattr(self, '_last_session_id', None)
+            session_changed = bool(
+                prev_session_id and status.session_id and status.session_id != prev_session_id
+            )
+            if session_changed:
+                self._session_change_count = getattr(self, '_session_change_count', 0) + 1
+                _LOGGER.warning(
+                    f'Session ID changed without relogin: {prev_session_id} -> {status.session_id} '
+                    f'(changes={self._session_change_count}, server={status.server_name})'
+                )
+            if status.session_id:
+                self._last_session_id = status.session_id
+
+            if should_log_info or session_changed:
+                _LOGGER.info(f'Gateway running and authenticated, session id: {status.session_id}, server name: {status.server_name}')
+                self._last_heartbeat_log_at = now
+            else:
+                _LOGGER.debug(f'Gateway running and authenticated, session id: {status.session_id}, server name: {status.server_name}')
+
             validate_success = self.http_handler.validate()
-            if not validate_success:
+            if validate_success:
+                self._consecutive_validation_failures = 0
+            else:
+                self._consecutive_validation_failures = getattr(self, '_consecutive_validation_failures', 0) + 1
                 self._record_failure('validation_failed')
-                _LOGGER.warning(f'Validation result is False when IBeam attempted to extend the SSO token. This could indicate token authentication issues.')
+                _LOGGER.warning(
+                    f'Validation result is False when IBeam attempted to extend the SSO token '
+                    f'(consecutive={self._consecutive_validation_failures}). This could indicate token authentication issues.'
+                )
+                reauth_threshold = getattr(self, 'validation_failure_reauth_threshold', 3)
+                if reauth_threshold > 0 and self._consecutive_validation_failures >= reauth_threshold:
+                    _LOGGER.warning(
+                        f'SSO validation failed {self._consecutive_validation_failures} consecutive times; '
+                        f'triggering lightweight reauthenticate to converge session state.'
+                    )
+                    try:
+                        self.http_handler.reauthenticate()
+                    except Exception as e:
+                        _LOGGER.error(f'Lightweight reauthenticate after validation failures raised error: {e}')
+                    self._consecutive_validation_failures = 0
 
     def _maybe_restart_unresponsive_gateway(self, status: Status) -> bool:
         """Restart only after repeated local Gateway timeouts, never for HTTP 401/503."""

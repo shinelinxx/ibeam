@@ -46,9 +46,13 @@ _BASE_YAML_TO_ENV = {
     'twoFa.totpSecret': 'IBEAM_TOTP_SECRET',
     'twoFa.totpDigits': 'IBEAM_TOTP_DIGITS',
     'twoFa.totpPeriod': 'IBEAM_TOTP_PERIOD',
+    'twoFa.totpMinRemainingSeconds': 'IBEAM_TOTP_MIN_REMAINING_SECONDS',
     'twoFa.selectTarget': 'IBEAM_TWO_FA_SELECT_TARGET',
     'twoFa.strictCode': 'IBEAM_STRICT_TWO_FA_CODE',
     'twoFa.customHandler': 'IBEAM_CUSTOM_TWO_FA_HANDLER',
+
+    # driver
+    'driver.disableDevShmUsage': 'IBEAM_DISABLE_DEV_SHM_USAGE',
 
     # gateway
     'gateway.baseUrl': 'IBEAM_GATEWAY_BASE_URL',
@@ -70,6 +74,7 @@ _BASE_YAML_TO_ENV = {
     'auth.pageLoadTimeout': 'IBEAM_PAGE_LOAD_TIMEOUT',
     'auth.errorScreenshots': 'IBEAM_ERROR_SCREENSHOTS',
     'auth.maxFailedAuth': 'IBEAM_MAX_FAILED_AUTH',
+    'auth.countTimeoutAsFailed': 'IBEAM_COUNT_TIMEOUT_AS_FAILED',
     'auth.maxImmediateAttempts': 'IBEAM_MAX_IMMEDIATE_ATTEMPTS',
     'auth.minPresubmitBuffer': 'IBEAM_MIN_PRESUBMIT_BUFFER',
     'auth.maxPresubmitBuffer': 'IBEAM_MAX_PRESUBMIT_BUFFER',
@@ -87,7 +92,9 @@ _BASE_YAML_TO_ENV = {
     'service.restartWait': 'IBEAM_RESTART_WAIT',
     'service.reauthenticateWait': 'IBEAM_REAUTHENTICATE_WAIT',
     'service.maxStatusCheckRetries': 'IBEAM_MAX_STATUS_CHECK_RETRIES',
+    'service.statusCheckTimeout': 'IBEAM_STATUS_CHECK_TIMEOUT',
     'service.maxReauthenticateRetries': 'IBEAM_MAX_REAUTHENTICATE_RETRIES',
+    'service.validationFailureReauthThreshold': 'IBEAM_VALIDATION_FAILURE_REAUTH_THRESHOLD',
     'service.healthServerPort': 'IBEAM_HEALTH_SERVER_PORT',
     'service.spawnNewProcesses': 'IBEAM_SPAWN_NEW_PROCESSES',
     'service.startActive': 'IBEAM_START_ACTIVE',
@@ -96,6 +103,8 @@ _BASE_YAML_TO_ENV = {
     'logging.level': 'IBEAM_LOG_LEVEL',
     'logging.toFile': 'IBEAM_LOG_TO_FILE',
     'logging.format': 'IBEAM_LOG_FORMAT',
+    'logging.retentionDays': 'IBEAM_LOG_RETENTION_DAYS',
+    'logging.heartbeatInterval': 'IBEAM_LOG_HEARTBEAT_INTERVAL',
 
     # directories
     'dirs.inputs': 'IBEAM_INPUTS_DIR',

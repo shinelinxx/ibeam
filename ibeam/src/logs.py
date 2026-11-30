@@ -10,7 +10,8 @@ initialized = False
 def initialize(log_format: str,
                log_level: str,
                log_to_file: bool,
-               outputs_dir: str
+               outputs_dir: str,
+               log_retention_days: int = 14,
                ):
     global initialized
     if initialized: return
@@ -36,7 +37,10 @@ def initialize(log_format: str,
     logger.setLevel(logging.DEBUG)
 
     if log_to_file:
-        file_handler = DailyRotatingFileHandler(os.path.join(outputs_dir, 'ibeam_log'))
+        file_handler = DailyRotatingFileHandler(
+            os.path.join(outputs_dir, 'ibeam_log'),
+            retention_days=log_retention_days,
+        )
         file_handler.setFormatter(formatter)
         file_handler.setLevel(logging.DEBUG)
         logger.addHandler(file_handler)
@@ -50,9 +54,10 @@ def set_level_for_all(logger, level):
 
 class DailyRotatingFileHandler(logging.FileHandler):
 
-    def __init__(self, *args, date_format='%Y-%m-%d', **kwargs):
+    def __init__(self, *args, date_format='%Y-%m-%d', retention_days: int = 0, **kwargs):
         self.timestamp = None
         self.date_format = date_format
+        self.retention_days = max(int(retention_days), 0)
         super().__init__(*args, **kwargs)
 
     def get_timestamp(self):
@@ -61,13 +66,36 @@ class DailyRotatingFileHandler(logging.FileHandler):
     def get_filename(self, timestamp):
         return f'{self.baseFilename}__{timestamp}.txt'
 
+    def _cleanup_old_logs(self):
+        if self.retention_days <= 0:
+            return
+        base_path = Path(self.baseFilename)
+        parent = base_path.parent
+        prefix = f'{base_path.name}__'
+        if not parent.is_dir():
+            return
+        cutoff = datetime.date.today() - datetime.timedelta(days=self.retention_days)
+        for path in parent.glob(f'{prefix}*.txt'):
+            stem_date = path.name[len(prefix):-4]
+            try:
+                file_date = datetime.datetime.strptime(stem_date, self.date_format).date()
+            except ValueError:
+                continue
+            if file_date < cutoff:
+                try:
+                    path.unlink()
+                except OSError:
+                    pass
+
     def _open(self):
         self.timestamp = self.get_timestamp()
         try:
-            return open(self.get_filename(self.timestamp), self.mode, encoding=self.encoding)
+            stream = open(self.get_filename(self.timestamp), self.mode, encoding=self.encoding)
         except FileNotFoundError:
             Path(self.baseFilename).parent.mkdir(parents=True, exist_ok=True)
-            return open(self.get_filename(self.timestamp), self.mode, encoding=self.encoding)
+            stream = open(self.get_filename(self.timestamp), self.mode, encoding=self.encoding)
+        self._cleanup_old_logs()
+        return stream
 
     def emit(self, record):
         if self.get_timestamp() != self.timestamp:

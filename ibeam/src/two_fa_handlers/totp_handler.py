@@ -21,6 +21,9 @@ _TOTP_DIGITS = int(os.environ.get('IBEAM_TOTP_DIGITS', 6))
 _TOTP_PERIOD = int(os.environ.get('IBEAM_TOTP_PERIOD', 30))
 """Time period (in seconds) for TOTP code rotation."""
 
+_TOTP_MIN_REMAINING_SECONDS = int(os.environ.get('IBEAM_TOTP_MIN_REMAINING_SECONDS', 5))
+"""Minimum remaining seconds in the current TOTP window before waiting for the next window."""
+
 
 def generate_totp(secret: str, digits: int = 6, period: int = 30) -> str:
     """Generate a TOTP code using RFC 6238 algorithm.
@@ -54,10 +57,14 @@ class TotpTwoFaHandler(TwoFaHandler):
                  secret: str = None,
                  digits: int = None,
                  period: int = None,
+                 min_remaining_seconds: int = None,
                  *args, **kwargs):
         self.secret = secret if secret is not None else _TOTP_SECRET
         self.digits = digits if digits is not None else _TOTP_DIGITS
         self.period = period if period is not None else _TOTP_PERIOD
+        self.min_remaining_seconds = (
+            min_remaining_seconds if min_remaining_seconds is not None else _TOTP_MIN_REMAINING_SECONDS
+        )
         super().__init__(*args, **kwargs)
 
     def get_two_fa_code(self, driver) -> Optional[str]:
@@ -70,6 +77,16 @@ class TotpTwoFaHandler(TwoFaHandler):
             return None
 
         try:
+            if self.min_remaining_seconds > 0 and self.period > self.min_remaining_seconds:
+                remaining = self.period - (time.time() % self.period)
+                if remaining < self.min_remaining_seconds:
+                    wait_seconds = remaining + 0.5
+                    _LOGGER.info(
+                        f'Current TOTP window expires in {remaining:.1f}s (< {self.min_remaining_seconds}s); '
+                        f'waiting {wait_seconds:.1f}s for the next window.'
+                    )
+                    time.sleep(wait_seconds)
+
             code = generate_totp(self.secret, self.digits, self.period)
             _LOGGER.info(f'TOTP code generated successfully ({self.digits} digits, {self.period}s period)')
             return code
