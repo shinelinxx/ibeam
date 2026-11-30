@@ -32,7 +32,7 @@ RUN \
     mkdir -p /usr/share/man/man1 /srv/outputs /srv/clientportal.gw /srv/ibeam && \
     addgroup --gid 1000 ibeam && \
     adduser --disabled-password --gecos "" --uid 1000 --gid 1000 --shell /bin/bash ibeam && \
-    chown ibeam:ibeam /srv/outputs && \
+    chown ibeam:ibeam /srv/outputs /srv/clientportal.gw /srv/ibeam && \
     # JRE（IB Gateway 必需）+ Chromium 运行时共享库（含 libatomic1）
     apt-get update && \
     DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
