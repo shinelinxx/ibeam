@@ -160,9 +160,23 @@ ibeam:
 
         dockerfile = (REPO_ROOT / "Dockerfile").read_text(encoding="utf-8")
         self.assertIn('IBEAM_GATEWAY_DIR="/srv/clientportal.gw"', dockerfile)
-        self.assertIn("COPY clientportal.gw /srv/clientportal.gw", dockerfile)
+        self.assertRegex(
+            dockerfile,
+            r"COPY\s+--chown=ibeam:ibeam\s+clientportal\.gw\s+/srv/clientportal\.gw",
+        )
+        self.assertRegex(
+            dockerfile,
+            r"COPY\s+--chown=ibeam:ibeam\s+ibeam\s+/srv/ibeam",
+        )
+        self.assertIn("chown ibeam:ibeam /srv/outputs", dockerfile)
+        self.assertIn("playwright install chromium --only-shell", dockerfile)
+        self.assertIn("default-jre-headless", dockerfile)
+        self.assertNotIn("fonts-noto-cjk", dockerfile)
         self.assertIn("WORKDIR /srv/ibeam", dockerfile)
         self.assertGreaterEqual(dockerfile.count("libatomic1"), 2)
+
+        req_text = (REPO_ROOT / "requirements.txt").read_text(encoding="utf-8")
+        self.assertNotIn("pillow", req_text.lower())
 
         for compose_name in ("docker-compose.yaml", "docker-compose.dev.yaml"):
             compose = (REPO_ROOT / compose_name).read_text(encoding="utf-8")
