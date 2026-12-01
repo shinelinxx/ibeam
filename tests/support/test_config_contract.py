@@ -174,7 +174,19 @@ ibeam:
             dockerfile.index("COPY --chown=ibeam:ibeam clientportal.gw /srv/clientportal.gw"),
         )
         self.assertIn("playwright install chromium --only-shell", dockerfile)
-        self.assertIn("default-jre-headless", dockerfile)
+        self.assertIn(
+            "java.base,java.compiler,java.desktop,java.management,java.naming,java.sql,jdk.crypto.ec,jdk.unsupported",
+            dockerfile,
+        )
+        self.assertIn("--output /opt/jre", dockerfile)
+        self.assertIn("cp -L /etc/ssl/certs/java/cacerts /opt/jre/lib/security/cacerts", dockerfile)
+        self.assertIn("test ! -L /opt/jre/lib/security/cacerts", dockerfile)
+        self.assertIn("COPY --from=builder /opt/jre /opt/jre", dockerfile)
+        self.assertIn('JAVA_HOME="/opt/jre"', dockerfile)
+        self.assertIn('PATH="/opt/venv/bin:/opt/jre/bin:$PATH"', dockerfile)
+        self.assertIn("ca-certificates libatomic1", dockerfile)
+        self.assertIn("! -name 'en-US.pak'", dockerfile)
+        self.assertNotIn("default-jre-headless", dockerfile)
         self.assertNotIn("fonts-noto-cjk", dockerfile)
         self.assertIn("WORKDIR /srv/ibeam", dockerfile)
         self.assertGreaterEqual(dockerfile.count("libatomic1"), 2)
