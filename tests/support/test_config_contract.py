@@ -184,6 +184,17 @@ ibeam:
         self.assertIn("COPY --from=builder /opt/jre /opt/jre", dockerfile)
         self.assertIn('JAVA_HOME="/opt/jre"', dockerfile)
         self.assertIn('PATH="/opt/venv/bin:/opt/jre/bin:$PATH"', dockerfile)
+        self.assertIn("ln -sf /opt/jre/bin/java /usr/local/bin/java", dockerfile)
+        self.assertIn("ln -sf /opt/jre/bin/java /usr/bin/java", dockerfile)
+        self.assertIn('PATH="/usr/local/bin:/usr/bin:/bin" java -version', dockerfile)
+        self.assertLess(
+            dockerfile.index("COPY --from=builder /opt/jre /opt/jre"),
+            dockerfile.index("ln -sf /opt/jre/bin/java /usr/local/bin/java"),
+        )
+        self.assertLess(
+            dockerfile.index("ln -sf /opt/jre/bin/java /usr/bin/java"),
+            dockerfile.index('PATH="/usr/local/bin:/usr/bin:/bin" java -version'),
+        )
         self.assertIn("ca-certificates libatomic1", dockerfile)
         self.assertIn("! -name 'en-US.pak'", dockerfile)
         self.assertNotIn("default-jre-headless", dockerfile)
