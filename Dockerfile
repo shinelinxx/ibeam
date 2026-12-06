@@ -62,7 +62,11 @@ RUN mkdir -p /srv/outputs /srv/clientportal.gw /srv/ibeam && \
            /usr/share/man/* && \
     if [ -d /usr/share/locale ]; then \
         find /usr/share/locale -mindepth 1 -maxdepth 1 ! -name 'en_US*' ! -name 'locale.alias' -exec rm -rf {} +; \
-    fi
+    fi && \
+    ln -sf /opt/jre/bin/java /usr/local/bin/java && \
+    ln -sf /opt/jre/bin/java /usr/bin/java && \
+    PATH="/usr/local/bin:/usr/bin:/bin" java -version && \
+    java -version
 
 COPY --chown=ibeam:ibeam clientportal.gw /srv/clientportal.gw
 COPY --chown=ibeam:ibeam ibeam /srv/ibeam
