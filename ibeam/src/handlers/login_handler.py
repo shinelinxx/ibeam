@@ -242,12 +242,19 @@ class LoginHandler():
         _LOGGER.info('Credentials correct, but Gateway requires notification two-factor authentication.')
 
         if two_fa_handler is not None:
-            two_fa_handler_cast = two_fa_handler  # type: NotificationResendTwoFaHandler
-            success_text = targets['SUCCESS'].identifier if isinstance(targets['SUCCESS'].identifier, str) else 'Client login succeeds'
-            two_fa_success = two_fa_handler_cast.interact_with_notification(driver, success_text)
-            if not two_fa_success:
-                driver.refresh()
-                raise AttemptException(cause='continue')
+            if hasattr(two_fa_handler, 'interact_with_notification') and callable(two_fa_handler.interact_with_notification):
+                two_fa_handler_cast = two_fa_handler  # type: NotificationResendTwoFaHandler
+                success_text = targets['SUCCESS'].identifier if isinstance(targets['SUCCESS'].identifier, str) else 'Client login succeeds'
+                two_fa_success = two_fa_handler_cast.interact_with_notification(driver, success_text)
+                if not two_fa_success:
+                    driver.refresh()
+                    raise AttemptException(cause='continue')
+            else:
+                _LOGGER.warning(
+                    f'Gateway requested notification 2FA, but configured 2FA handler "{type(two_fa_handler).__name__}" '
+                    f'does not implement interact_with_notification(). '
+                    f'Falling back to waiting for manual notification confirmation.'
+                )
 
         trigger, target = wait_and_identify_trigger(
             _has_text(targets['SUCCESS']),

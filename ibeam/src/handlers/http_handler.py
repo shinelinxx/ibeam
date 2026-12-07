@@ -133,7 +133,7 @@ class HttpHandler():
         req = request.Request(url, method=method)
         return urllib.request.urlopen(req, context=self.ssl_context, timeout=self.request_timeout)
 
-    def try_request(self, url, method='GET', max_attempts=1) -> Status:
+    def try_request(self, url, method='GET', max_attempts=1, quiet_connection_refused: bool = False) -> Status:
         """Attempts a HTTP request and returns Status object indicating whether the gateway can be reached, whether there is an active session and whether it is authenticated. Attempts to repeat the request up to max_attempts times.
 
         status.running -> gateway running
@@ -208,8 +208,11 @@ class HttpHandler():
                     status.error_code = 'timeout'
 
                 elif 'Connection refused' in reason:
-                    _LOGGER.info(
-                        f'Gateway running but not serving yet. Consider increasing IBEAM_GATEWAY_STARTUP timeout. Error: {reason}')
+                    if quiet_connection_refused:
+                        _LOGGER.debug(f'Gateway not serving yet (Connection refused): {reason}')
+                    else:
+                        _LOGGER.info(
+                            f'Gateway running but not serving yet. Consider increasing IBEAM_GATEWAY_STARTUP timeout. Error: {reason}')
                     status.running = True
                     status.error_type = 'gateway_unavailable'
                     status.error_code = 'connection_refused'
@@ -338,9 +341,9 @@ class HttpHandler():
         """Initialise the session."""
         return self.url_request(self.base_url + self.route_initialise, 'POST')
 
-    def base_route(self):
+    def base_route(self, quiet_connection_refused: bool = True):
         """Call base base_url"""
-        return self.try_request(self.base_url)
+        return self.try_request(self.base_url, quiet_connection_refused=quiet_connection_refused)
 
 
     def __getstate__(self):

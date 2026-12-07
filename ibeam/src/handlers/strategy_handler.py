@@ -42,7 +42,7 @@ def condition_not_competing(status:Status) -> bool:
 
     return False
 
-TRANSIENT_ERROR_TYPES = ('upstream_error', 'upstream_unavailable', 'gateway_timeout')
+TRANSIENT_ERROR_TYPES = ('upstream_error', 'upstream_unavailable', 'gateway_timeout', 'gateway_unavailable')
 
 
 class StrategyHandler():

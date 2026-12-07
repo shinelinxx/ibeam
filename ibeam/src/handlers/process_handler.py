@@ -98,20 +98,22 @@ def _try_starting_gateway(
         while time.time() < t_end:
             attempt += 1
             status = verify_connection()
-            if not status.running:
+            if not status.running or getattr(status, 'error_type', None) == 'gateway_unavailable':
                 seconds_remaining = round(t_end - time.time())
                 if seconds_remaining > 0:
                     if attempt <= 3 or attempt % 5 == 0:
                         _LOGGER.info(
                             f'Waiting for Gateway to be ready... ({seconds_remaining}s remaining)')
-                    time.sleep(2)
+                    time.sleep(1 if attempt <= 3 else 2)
             else:
                 _LOGGER.info('Gateway connection established')
                 ping_success = True
                 break
 
         if not ping_success:
-            _LOGGER.error('Gateway process found but cannot establish a connection with the Gateway')
+            _LOGGER.error(
+                'Gateway process found but cannot establish a connection with the Gateway. '
+                'Consider increasing IBEAM_GATEWAY_STARTUP timeout.')
 
     return server_process_pids
 
